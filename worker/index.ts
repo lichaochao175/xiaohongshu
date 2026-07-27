@@ -102,24 +102,63 @@ async function ensureSchema(db: D1Database) {
     )`),
     db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS keyword_notes_day_rank ON keyword_notes(stat_date, keyword, rank)"),
     db.prepare("CREATE INDEX IF NOT EXISTS keyword_notes_day_keyword ON keyword_notes(stat_date, keyword)"),
+    db.prepare(`CREATE TABLE IF NOT EXISTS collection_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      rule_type TEXT NOT NULL,
+      keywords TEXT NOT NULL DEFAULT '',
+      track TEXT NOT NULL DEFAULT '全部',
+      result_limit INTEGER NOT NULL DEFAULT 10,
+      min_heat REAL NOT NULL DEFAULT 80,
+      min_frequency INTEGER NOT NULL DEFAULT 5000,
+      schedule_time TEXT NOT NULL DEFAULT '09:00',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
   ]);
+  const existingRules = await db.prepare("SELECT COUNT(*) AS count FROM collection_rules").first<{ count: number }>();
+  if (!existingRules?.count) {
+    const now = new Date().toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO collection_rules
+        (name,rule_type,keywords,track,result_limit,min_heat,min_frequency,schedule_time,enabled,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,1,?,?)`).bind("游戏关键词 Top 10", "keyword_notes", "FPS,射击游戏,瓦陪", "游戏", 10, 80, 5000, "09:00", now, now),
+      db.prepare(`INSERT INTO collection_rules
+        (name,rule_type,keywords,track,result_limit,min_heat,min_frequency,schedule_time,enabled,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,1,?,?)`).bind("全赛道热门笔记", "track_notes", "", "全部", 10, 80, 5000, "09:00", now, now),
+      db.prepare(`INSERT INTO collection_rules
+        (name,rule_type,keywords,track,result_limit,min_heat,min_frequency,schedule_time,enabled,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,1,?,?)`).bind("中高频热词", "keywords", "", "全部", 30, 80, 5000, "09:00", now, now),
+    ]);
+  }
 }
 
 async function syncTrackedKeywordNotes(env: Env, statDate: string) {
   if (!env.NOTES_API_URL || !env.NOTES_API_TOKEN) return 0;
+  const configured = await env.DB.prepare(
+    "SELECT keywords, result_limit FROM collection_rules WHERE enabled=1 AND rule_type='keyword_notes'",
+  ).all<{ keywords: string; result_limit: number }>();
+  const keywordLimits = new Map<string, number>();
+  for (const rule of configured.results) {
+    for (const keyword of rule.keywords.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean)) {
+      keywordLimits.set(keyword, Math.min(Math.max(rule.result_limit, 1), 50));
+    }
+  }
+  if (!keywordLimits.size) return 0;
   let total = 0;
-  for (const keyword of ["FPS", "射击游戏", "瓦陪"]) {
+  for (const [keyword, limit] of keywordLimits) {
     const endpoint = new URL(env.NOTES_API_URL);
     endpoint.searchParams.set("keyword", keyword);
     endpoint.searchParams.set("date", statDate);
-    endpoint.searchParams.set("limit", "10");
+    endpoint.searchParams.set("limit", String(limit));
     const response = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
     });
     if (!response.ok) throw new Error(`关键词笔记接口返回 ${response.status}`);
     const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
     const topTen = (Array.isArray(payload) ? payload : payload.notes ?? [])
-      .sort((a, b) => b.score - a.score).slice(0, 10);
+      .sort((a, b) => b.score - a.score).slice(0, limit);
     await env.DB.prepare("DELETE FROM keyword_notes WHERE stat_date=? AND keyword=?").bind(statDate, keyword).run();
     if (topTen.length) {
       await env.DB.batch(topTen.map((note, index) =>
@@ -254,6 +293,38 @@ async function apiResponse(request: Request, env: Env) {
       "SELECT * FROM keyword_notes WHERE stat_date=? AND keyword=? ORDER BY rank LIMIT 10",
     ).bind(date, keyword).all();
     return Response.json({ date, keyword, notes: result.results });
+  }
+
+  if (url.pathname === "/api/rules" && request.method === "GET") {
+    const result = await env.DB.prepare("SELECT * FROM collection_rules ORDER BY id DESC").all();
+    return Response.json({ rules: result.results });
+  }
+
+  if (url.pathname === "/api/rules" && request.method === "POST") {
+    const body = await request.json() as Record<string, unknown>;
+    const now = new Date().toISOString();
+    const result = await env.DB.prepare(`INSERT INTO collection_rules
+      (name,rule_type,keywords,track,result_limit,min_heat,min_frequency,schedule_time,enabled,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *`)
+      .bind(String(body.name || "未命名规则"), String(body.rule_type || "keyword_notes"), String(body.keywords || ""), String(body.track || "全部"), Number(body.result_limit || 10), Number(body.min_heat || 80), Number(body.min_frequency || 5000), String(body.schedule_time || "09:00"), body.enabled === false ? 0 : 1, now, now)
+      .first();
+    return Response.json({ rule: result }, { status: 201 });
+  }
+
+  const ruleMatch = url.pathname.match(/^\/api\/rules\/(\d+)$/);
+  if (ruleMatch && request.method === "PUT") {
+    const body = await request.json() as Record<string, unknown>;
+    const result = await env.DB.prepare(`UPDATE collection_rules SET
+      name=?,rule_type=?,keywords=?,track=?,result_limit=?,min_heat=?,min_frequency=?,schedule_time=?,enabled=?,updated_at=?
+      WHERE id=? RETURNING *`)
+      .bind(String(body.name), String(body.rule_type), String(body.keywords || ""), String(body.track || "全部"), Number(body.result_limit || 10), Number(body.min_heat || 80), Number(body.min_frequency || 5000), String(body.schedule_time || "09:00"), body.enabled === false || body.enabled === 0 ? 0 : 1, new Date().toISOString(), Number(ruleMatch[1]))
+      .first();
+    return Response.json({ rule: result });
+  }
+
+  if (ruleMatch && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM collection_rules WHERE id=?").bind(Number(ruleMatch[1])).run();
+    return Response.json({ ok: true });
   }
 
   if (url.pathname === "/api/sync" && request.method === "POST") {

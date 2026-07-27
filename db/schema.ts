@@ -73,3 +73,18 @@ export const keywordNotes = sqliteTable(
     index("keyword_notes_day_keyword").on(table.statDate, table.keyword),
   ],
 );
+
+export const collectionRules = sqliteTable("collection_rules", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  ruleType: text("rule_type").notNull(),
+  keywords: text("keywords").notNull().default(""),
+  track: text("track").notNull().default("全部"),
+  resultLimit: integer("result_limit").notNull().default(10),
+  minHeat: real("min_heat").notNull().default(80),
+  minFrequency: integer("min_frequency").notNull().default(5000),
+  scheduleTime: text("schedule_time").notNull().default("09:00"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

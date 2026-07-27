@@ -56,6 +56,19 @@ const hotWords = [
   { word: "周末微度假", track: "旅行", frequency: 10620, heat: 85.3, growth: 51.6, level: "中频", related: 365 },
 ];
 type HotWord = (typeof hotWords)[number];
+type Rule = {
+  id?: number;
+  name: string;
+  rule_type: string;
+  keywords: string;
+  track: string;
+  result_limit: number;
+  min_heat: number;
+  min_frequency: number;
+  schedule_time: string;
+  enabled: boolean | number;
+};
+const emptyRule: Rule = { name: "", rule_type: "keyword_notes", keywords: "", track: "全部", result_limit: 10, min_heat: 80, min_frequency: 5000, schedule_time: "09:00", enabled: true };
 
 type TrackedKeyword = "FPS" | "射击游戏" | "瓦陪";
 const gamingTitles: Record<TrackedKeyword, string[]> = {
@@ -78,7 +91,7 @@ const gamingNotes = (keyword: TrackedKeyword): Note[] =>
   }));
 
 export default function Home() {
-  const [active, setActive] = useState<"overview" | "products" | "notes" | "keywords">("overview");
+  const [active, setActive] = useState<"overview" | "products" | "notes" | "keywords" | "rules">("overview");
   const [products, setProducts] = useState(initialProducts);
   const [category, setCategory] = useState("全部");
   const [query, setQuery] = useState("");
@@ -91,6 +104,10 @@ export default function Home() {
   const [hotWordRows, setHotWordRows] = useState<HotWord[]>(hotWords);
   const [selectedKeyword, setSelectedKeyword] = useState<TrackedKeyword>("FPS");
   const [keywordNoteRows, setKeywordNoteRows] = useState<Note[]>(gamingNotes("FPS"));
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [ruleDraft, setRuleDraft] = useState<Rule>(emptyRule);
+  const [editingRule, setEditingRule] = useState<number | null>(null);
+  const [savingRule, setSavingRule] = useState(false);
 
   const loadNotes = async () => {
     try {
@@ -136,10 +153,59 @@ export default function Home() {
     }
   };
 
+  const loadRules = async () => {
+    try {
+      const response = await fetch("/api/rules");
+      const payload = await response.json() as { rules?: Rule[] };
+      setRules(payload.rules ?? []);
+    } catch {
+      showToast("采集规则暂时无法加载");
+    }
+  };
+
   useEffect(() => {
     void loadNotes();
     void loadKeywords();
+    void loadRules();
   }, []);
+
+  const saveRule = async () => {
+    if (!ruleDraft.name.trim()) {
+      showToast("请填写规则名称");
+      return;
+    }
+    if (ruleDraft.rule_type === "keyword_notes" && !ruleDraft.keywords.trim()) {
+      showToast("关键词笔记规则至少需要一个关键词");
+      return;
+    }
+    setSavingRule(true);
+    try {
+      const target = editingRule ? `/api/rules/${editingRule}` : "/api/rules";
+      await fetch(target, { method: editingRule ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ruleDraft) });
+      await loadRules();
+      setRuleDraft(emptyRule);
+      setEditingRule(null);
+      showToast(editingRule ? "采集规则已更新" : "采集规则已新增");
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const editRule = (rule: Rule) => {
+    setEditingRule(rule.id ?? null);
+    setRuleDraft({ ...rule, enabled: Boolean(rule.enabled) });
+  };
+
+  const toggleRule = async (rule: Rule) => {
+    await fetch(`/api/rules/${rule.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...rule, enabled: !Boolean(rule.enabled) }) });
+    await loadRules();
+  };
+
+  const deleteRule = async (rule: Rule) => {
+    await fetch(`/api/rules/${rule.id}`, { method: "DELETE" });
+    await loadRules();
+    showToast("采集规则已删除");
+  };
 
   useEffect(() => {
     const loadKeywordNotes = async () => {
@@ -229,6 +295,7 @@ export default function Home() {
     { key: "products" as const, icon: "▣", label: "商品管理" },
     { key: "notes" as const, icon: "✦", label: "热门笔记" },
     { key: "keywords" as const, icon: "⌁", label: "热词雷达" },
+    { key: "rules" as const, icon: "⚙", label: "采集规则" },
   ];
 
   return (
@@ -248,7 +315,6 @@ export default function Home() {
         </nav>
         <div className="sidebar-bottom">
           <div className="mini-card"><span className="pulse" /><div><strong>自动任务运行中</strong><small>每天 09:00 采集昨日榜单</small></div></div>
-          <button className="nav-item"><span>⚙</span>采集规则</button>
           <button className="nav-item"><span>?</span>帮助中心</button>
           <div className="profile"><span className="avatar">L</span><div><strong>鹿岛商店</strong><small>运营账号</small></div><span>⋯</span></div>
         </div>
@@ -256,7 +322,7 @@ export default function Home() {
 
       <section className="content">
         <header className="topbar">
-          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : active === "keywords" ? "热词雷达" : "早上好，今天也要稳稳增长"}</h1></div>
+          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : active === "keywords" ? "热词雷达" : active === "rules" ? "采集规则" : "早上好，今天也要稳稳增长"}</h1></div>
           <div className="header-actions"><button className="icon-btn">⌕</button><button className="icon-btn">♧<span className="notify" /></button><button className="primary" onClick={runSync}>{syncing ? "同步中…" : "↻ 立即同步"}</button></div>
         </header>
 
@@ -372,6 +438,49 @@ export default function Home() {
                 </div>
               </div>
               <NoteTable rows={keywordNoteRows} />
+            </div>
+          </section>
+        )}
+
+        {active === "rules" && (
+          <section className="panel page-panel">
+            <div className="section-head">
+              <div><p className="eyebrow">COLLECTION RULES</p><h3>动态采集规则</h3><p>配置多条独立规则；启用后，定时任务会按规则中的关键词和数量执行。</p></div>
+              <span className="live">{rules.filter((rule) => Boolean(rule.enabled)).length} 条运行中</span>
+            </div>
+            <div className="rule-editor">
+              <div className="editor-title"><strong>{editingRule ? "编辑规则" : "新增规则"}</strong><small>带 * 为必填项</small></div>
+              <div className="rule-form">
+                <label><span>规则名称 *</span><input value={ruleDraft.name} onChange={(e) => setRuleDraft({ ...ruleDraft, name: e.target.value })} placeholder="例如：游戏关键词日报" /></label>
+                <label><span>采集类型 *</span><select value={ruleDraft.rule_type} onChange={(e) => setRuleDraft({ ...ruleDraft, rule_type: e.target.value })}><option value="keyword_notes">关键词热门笔记</option><option value="track_notes">赛道热门笔记</option><option value="keywords">中高频热词</option></select></label>
+                <label className="wide"><span>关键词（支持多条）{ruleDraft.rule_type === "keyword_notes" ? " *" : ""}</span><input value={ruleDraft.keywords} onChange={(e) => setRuleDraft({ ...ruleDraft, keywords: e.target.value })} placeholder="用逗号分隔，例如：FPS，射击游戏，瓦陪" /></label>
+                <label><span>所属赛道</span><select value={ruleDraft.track} onChange={(e) => setRuleDraft({ ...ruleDraft, track: e.target.value })}>{categories.map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label><span>每组采集数量</span><input type="number" min="1" max="50" value={ruleDraft.result_limit} onChange={(e) => setRuleDraft({ ...ruleDraft, result_limit: Number(e.target.value) })} /></label>
+                <label><span>最低热度</span><input type="number" min="0" max="100" value={ruleDraft.min_heat} onChange={(e) => setRuleDraft({ ...ruleDraft, min_heat: Number(e.target.value) })} /></label>
+                <label><span>最低频次</span><input type="number" min="0" value={ruleDraft.min_frequency} onChange={(e) => setRuleDraft({ ...ruleDraft, min_frequency: Number(e.target.value) })} /></label>
+                <label><span>每日执行时间</span><input type="time" value={ruleDraft.schedule_time} onChange={(e) => setRuleDraft({ ...ruleDraft, schedule_time: e.target.value })} /></label>
+              </div>
+              <div className="editor-actions">
+                {editingRule && <button className="outline" onClick={() => { setEditingRule(null); setRuleDraft(emptyRule); }}>取消编辑</button>}
+                <button className="primary" disabled={savingRule} onClick={saveRule}>{savingRule ? "保存中…" : editingRule ? "保存修改" : "＋ 新增规则"}</button>
+              </div>
+            </div>
+            <div className="rules-list">
+              {rules.map((rule) => (
+                <article className={`rule-card ${Boolean(rule.enabled) ? "" : "disabled"}`} key={rule.id}>
+                  <div className="rule-main">
+                    <span className={`rule-kind ${rule.rule_type}`}>{rule.rule_type === "keyword_notes" ? "笔记" : rule.rule_type === "track_notes" ? "赛道" : "热词"}</span>
+                    <div><strong>{rule.name}</strong><small>{rule.keywords || `${rule.track}赛道`} · 每组 {rule.result_limit} 条</small></div>
+                  </div>
+                  <div className="rule-conditions"><span>热度 ≥ {rule.min_heat}</span><span>频次 ≥ {rule.min_frequency.toLocaleString()}</span><span>每天 {rule.schedule_time}</span></div>
+                  <div className="rule-actions">
+                    <button className={`toggle ${Boolean(rule.enabled) ? "on" : ""}`} aria-label={`${rule.name}${Boolean(rule.enabled) ? "停用" : "启用"}`} onClick={() => toggleRule(rule)}><i /></button>
+                    <button className="mini-action" onClick={() => editRule(rule)}>编辑</button>
+                    <button className="mini-action delete" onClick={() => deleteRule(rule)}>删除</button>
+                  </div>
+                </article>
+              ))}
+              {rules.length === 0 && <div className="empty">暂无规则，请先新增一条采集规则</div>}
             </div>
           </section>
         )}
