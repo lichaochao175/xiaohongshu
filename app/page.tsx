@@ -572,7 +572,9 @@ export default function Home() {
                 <strong>接口返回格式</strong>
                 <code>{`{ "notes": [{ "id", "title", "author", "track", "url", "likes", "saves", "score" }] }`}</code>
                 <code>{`{ "keywords": [{ "keyword", "track", "frequency", "heat", "growth", "relatedNotes" }] }`}</code>
+                <p>兼容 data/list/items 外层结构，以及 note_id、note_url、like_count、hot_score 等字段别名；失败时自动重试 3 次。</p>
               </div>
+              <div className="official-note"><span>合规接入</span><p>小红书 Ark 官方开放平台用于商品、订单和库存；站内笔记与热词需接入获得授权的内容数据服务。本工具不会使用账号 Cookie 或自动登录方式采集。</p></div>
               {source.last_test_message && <div className={`test-result ${source.last_test_status}`}><span>{source.last_test_status === "success" ? "✓" : "!"}</span><div><strong>{source.last_test_message}</strong><small>{source.last_test_at ? new Date(source.last_test_at).toLocaleString("zh-CN") : ""}</small></div></div>}
               <div className="editor-actions">
                 <button className="outline" disabled={testingSource || savingSource} onClick={testSource}>{testingSource ? "测试中…" : "测试连接"}</button>

@@ -166,6 +166,85 @@ async function getSourceConfig(env: Env): Promise<SourceConfig | null> {
   return null;
 }
 
+async function fetchJsonWithRetry(endpoint: URL, token: string, attempts = 3) {
+  let lastError = "接口请求失败";
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(endpoint, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+          "User-Agent": "Xiaohong-Content-Ops/1.0",
+        },
+        signal: controller.signal,
+      });
+      if (response.ok) return await response.json() as unknown;
+      lastError = `接口返回 ${response.status}`;
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : lastError;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+  }
+  throw new Error(lastError);
+}
+
+function extractList(payload: unknown, preferredKey: "notes" | "keywords") {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  const root = payload as Record<string, unknown>;
+  if (Array.isArray(root[preferredKey])) return root[preferredKey] as unknown[];
+  if (Array.isArray(root.list)) return root.list as unknown[];
+  if (Array.isArray(root.items)) return root.items as unknown[];
+  if (root.data && typeof root.data === "object") {
+    const data = root.data as Record<string, unknown>;
+    if (Array.isArray(data[preferredKey])) return data[preferredKey] as unknown[];
+    if (Array.isArray(data.list)) return data.list as unknown[];
+    if (Array.isArray(data.items)) return data.items as unknown[];
+  }
+  return [];
+}
+
+function normalizeNote(item: unknown, fallbackTrack: string): ProviderNote | null {
+  if (!item || typeof item !== "object") return null;
+  const row = item as Record<string, unknown>;
+  const id = String(row.id ?? row.note_id ?? row.noteId ?? "");
+  const title = String(row.title ?? row.name ?? "");
+  const url = String(row.url ?? row.note_url ?? row.noteUrl ?? row.link ?? "");
+  if (!id || !title || !url) return null;
+  const likes = Number(row.likes ?? row.like_count ?? row.liked_count ?? 0);
+  const saves = Number(row.saves ?? row.collect_count ?? row.collected_count ?? 0);
+  return {
+    id,
+    title,
+    author: String(row.author ?? row.nickname ?? row.user_name ?? ""),
+    track: String(row.track ?? row.category ?? fallbackTrack),
+    url,
+    likes,
+    saves,
+    score: Number(row.score ?? row.heat ?? Math.min(100, Math.log10(likes + saves + 10) * 22)),
+  };
+}
+
+function normalizeKeyword(item: unknown): ProviderKeyword | null {
+  if (!item || typeof item !== "object") return null;
+  const row = item as Record<string, unknown>;
+  const keyword = String(row.keyword ?? row.word ?? row.term ?? "");
+  if (!keyword) return null;
+  return {
+    keyword,
+    track: String(row.track ?? row.category ?? "全部"),
+    frequency: Number(row.frequency ?? row.count ?? row.mention_count ?? 0),
+    heat: Number(row.heat ?? row.score ?? row.hot_score ?? 0),
+    growth: Number(row.growth ?? row.growth_rate ?? row.trend ?? 0),
+    relatedNotes: Number(row.relatedNotes ?? row.related_notes ?? row.note_count ?? 0),
+  };
+}
+
 async function syncTrackedKeywordNotes(env: Env, statDate: string, source: SourceConfig) {
   const configured = await env.DB.prepare(
     "SELECT keywords, result_limit FROM collection_rules WHERE enabled=1 AND rule_type='keyword_notes'",
@@ -183,12 +262,10 @@ async function syncTrackedKeywordNotes(env: Env, statDate: string, source: Sourc
     endpoint.searchParams.set("keyword", keyword);
     endpoint.searchParams.set("date", statDate);
     endpoint.searchParams.set("limit", String(limit));
-    const response = await fetch(endpoint, {
-      headers: { Authorization: `Bearer ${source.apiToken}` },
-    });
-    if (!response.ok) throw new Error(`关键词笔记接口返回 ${response.status}`);
-    const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
-    const topTen = (Array.isArray(payload) ? payload : payload.notes ?? [])
+    const payload = await fetchJsonWithRetry(endpoint, source.apiToken);
+    const topTen = extractList(payload, "notes")
+      .map((item) => normalizeNote(item, "游戏"))
+      .filter((item): item is ProviderNote => Boolean(item))
       .sort((a, b) => b.score - a.score).slice(0, limit);
     await env.DB.prepare("DELETE FROM keyword_notes WHERE stat_date=? AND keyword=?").bind(statDate, keyword).run();
     if (topTen.length) {
@@ -210,12 +287,10 @@ async function syncKeywords(env: Env, statDate: string, source: SourceConfig) {
   endpoint.searchParams.set("date", statDate);
   endpoint.searchParams.set("frequency", "medium,high");
   endpoint.searchParams.set("min_heat", "80");
-  const response = await fetch(endpoint, {
-    headers: { Authorization: `Bearer ${source.apiToken}` },
-  });
-  if (!response.ok) throw new Error(`热词接口返回 ${response.status}`);
-  const payload = await response.json() as { keywords?: ProviderKeyword[] } | ProviderKeyword[];
-  const keywords = (Array.isArray(payload) ? payload : payload.keywords ?? [])
+  const payload = await fetchJsonWithRetry(endpoint, source.apiToken);
+  const keywords = extractList(payload, "keywords")
+    .map(normalizeKeyword)
+    .filter((item): item is ProviderKeyword => Boolean(item))
     .filter((item) => item.heat >= 80 && item.frequency >= 5000)
     .sort((a, b) => b.heat - a.heat);
   await env.DB.prepare("DELETE FROM hot_keywords WHERE stat_date=?").bind(statDate).run();
@@ -260,12 +335,10 @@ async function syncPreviousDay(env: Env) {
       endpoint.searchParams.set("track", track);
       endpoint.searchParams.set("date", statDate);
       endpoint.searchParams.set("limit", "10");
-      const response = await fetch(endpoint, {
-        headers: { Authorization: `Bearer ${source.apiToken}` },
-      });
-      if (!response.ok) throw new Error(`数据接口返回 ${response.status}`);
-      const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
-      const sourceNotes = Array.isArray(payload) ? payload : payload.notes ?? [];
+      const payload = await fetchJsonWithRetry(endpoint, source.apiToken);
+      const sourceNotes = extractList(payload, "notes")
+        .map((item) => normalizeNote(item, track))
+        .filter((item): item is ProviderNote => Boolean(item));
       const topTen = sourceNotes.sort((a, b) => b.score - a.score).slice(0, 10);
 
       await env.DB.prepare("DELETE FROM hot_notes WHERE stat_date=? AND track=?").bind(statDate, track).run();
@@ -397,13 +470,22 @@ async function apiResponse(request: Request, env: Env) {
     let ok = false;
     let message = "";
     try {
-      const endpoint = new URL(source.notesApiUrl);
-      endpoint.searchParams.set("keyword", "FPS");
-      endpoint.searchParams.set("date", yesterdayInShanghai());
-      endpoint.searchParams.set("limit", "1");
-      const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${source.apiToken}` } });
-      ok = response.ok;
-      message = response.ok ? "连接成功，接口已返回数据" : `接口返回状态 ${response.status}`;
+      const notesEndpoint = new URL(source.notesApiUrl);
+      notesEndpoint.searchParams.set("keyword", "FPS");
+      notesEndpoint.searchParams.set("date", yesterdayInShanghai());
+      notesEndpoint.searchParams.set("limit", "1");
+      const notesPayload = await fetchJsonWithRetry(notesEndpoint, source.apiToken, 1);
+      const noteCount = extractList(notesPayload, "notes").length;
+      let keywordCount = 0;
+      if (source.keywordsApiUrl) {
+        const wordsEndpoint = new URL(source.keywordsApiUrl);
+        wordsEndpoint.searchParams.set("date", yesterdayInShanghai());
+        wordsEndpoint.searchParams.set("limit", "1");
+        const wordsPayload = await fetchJsonWithRetry(wordsEndpoint, source.apiToken, 1);
+        keywordCount = extractList(wordsPayload, "keywords").length;
+      }
+      ok = true;
+      message = `连接成功：笔记接口返回 ${noteCount} 条，热词接口返回 ${keywordCount} 条`;
     } catch (error) {
       message = error instanceof Error ? error.message : "连接失败";
     }

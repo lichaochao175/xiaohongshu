@@ -1,0 +1,34 @@
+.source-help p {
+  margin: 8px 0 0;
+  color: #7d8982;
+  font-size: 8px;
+  line-height: 1.6;
+}
+
+.official-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: #fff8e8;
+  border: 1px solid #f0dfb8;
+  border-radius: 10px;
+  padding: 12px;
+  margin-top: 12px;
+}
+
+.official-note span {
+  white-space: nowrap;
+  background: #f3dfad;
+  color: #856524;
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.official-note p {
+  margin: 0;
+  color: #786c50;
+  font-size: 9px;
+  line-height: 1.6;
+}
