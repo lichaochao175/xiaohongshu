@@ -371,6 +371,64 @@ async function apiResponse(request: Request, env: Env) {
   const url = new URL(request.url);
   await ensureSchema(env.DB);
 
+  if (url.pathname === "/api/ingest" && request.method === "POST") {
+    const source = await getSourceConfig(env);
+    if (!source) return Response.json({ error: "请先配置数据源令牌" }, { status: 401 });
+    const authorization = request.headers.get("Authorization") || "";
+    if (authorization !== `Bearer ${source.apiToken}`) return Response.json({ error: "授权失败" }, { status: 401 });
+    const payload = await request.json() as Record<string, unknown>;
+    const statDate = String(payload.date || yesterdayInShanghai());
+    const receivedAt = new Date().toISOString();
+    const noteItems = extractList(payload, "notes")
+      .map((item) => normalizeNote(item, String(payload.track || "全部")))
+      .filter((item): item is ProviderNote => Boolean(item));
+    const keywordItems = extractList(payload, "keywords")
+      .map(normalizeKeyword)
+      .filter((item): item is ProviderKeyword => Boolean(item));
+    const trackedKeyword = payload.keyword ? String(payload.keyword) : "";
+    let savedNotes = 0;
+    let savedKeywords = 0;
+
+    if (trackedKeyword && noteItems.length) {
+      const topNotes = noteItems.sort((a, b) => b.score - a.score).slice(0, 50);
+      await env.DB.prepare("DELETE FROM keyword_notes WHERE stat_date=? AND keyword=?").bind(statDate, trackedKeyword).run();
+      await env.DB.batch(topNotes.map((note, index) =>
+        env.DB.prepare(`INSERT INTO keyword_notes
+          (keyword,source_id,title,author,note_url,likes,saves,score,rank,stat_date,collected_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(trackedKeyword, note.id, note.title, note.author, note.url, note.likes, note.saves, note.score, index + 1, statDate, receivedAt),
+      ));
+      savedNotes = topNotes.length;
+    } else if (noteItems.length) {
+      const grouped = new Map<string, ProviderNote[]>();
+      for (const note of noteItems) grouped.set(note.track, [...(grouped.get(note.track) || []), note]);
+      for (const [track, items] of grouped) {
+        const topNotes = items.sort((a, b) => b.score - a.score).slice(0, 50);
+        await env.DB.prepare("DELETE FROM hot_notes WHERE stat_date=? AND track=?").bind(statDate, track).run();
+        await env.DB.batch(topNotes.map((note, index) =>
+          env.DB.prepare(`INSERT INTO hot_notes
+            (source_id,title,author,track,note_url,likes,saves,score,rank,stat_date,collected_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(note.id, note.title, note.author, track, note.url, note.likes, note.saves, note.score, index + 1, statDate, receivedAt),
+        ));
+        savedNotes += topNotes.length;
+      }
+    }
+
+    if (keywordItems.length) {
+      await env.DB.prepare("DELETE FROM hot_keywords WHERE stat_date=?").bind(statDate).run();
+      await env.DB.batch(keywordItems.sort((a, b) => b.heat - a.heat).slice(0, 500).map((item) =>
+        env.DB.prepare(`INSERT INTO hot_keywords
+          (keyword,track,frequency,heat,growth,related_notes,level,stat_date,collected_at)
+          VALUES (?,?,?,?,?,?,?,?,?)`)
+          .bind(item.keyword, item.track, item.frequency, item.heat, item.growth, item.relatedNotes, item.frequency >= 20000 ? "高频" : "中频", statDate, receivedAt),
+      ));
+      savedKeywords = Math.min(keywordItems.length, 500);
+    }
+
+    return Response.json({ ok: true, date: statDate, saved_notes: savedNotes, saved_keywords: savedKeywords });
+  }
+
   if (url.pathname === "/api/notes" && request.method === "GET") {
     const track = url.searchParams.get("track");
     const date = url.searchParams.get("date") || yesterdayInShanghai();

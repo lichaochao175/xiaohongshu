@@ -32,3 +32,55 @@
   font-size: 9px;
   line-height: 1.6;
 }
+
+.push-adapter {
+  margin-top: 12px;
+  border: 1px solid #dfe9e3;
+  background: #f7faf8;
+  border-radius: 11px;
+  padding: 14px;
+}
+
+.push-adapter > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+
+.push-adapter strong,
+.push-adapter small {
+  display: block;
+}
+
+.push-adapter strong {
+  font-size: 10px;
+}
+
+.push-adapter small,
+.push-adapter p {
+  color: #7e8983;
+  font-size: 8px;
+}
+
+.push-adapter p {
+  margin: 5px 0 8px;
+}
+
+.push-adapter code {
+  display: block;
+  background: #edf3ef;
+  color: #42604f;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 5px;
+  font-size: 8px;
+  overflow-wrap: anywhere;
+}
+
+.source-logo.small {
+  width: 31px;
+  height: 31px;
+  border-radius: 8px;
+  font-size: 8px;
+}

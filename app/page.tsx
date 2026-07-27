@@ -575,6 +575,14 @@ export default function Home() {
                 <p>兼容 data/list/items 外层结构，以及 note_id、note_url、like_count、hot_score 等字段别名；失败时自动重试 3 次。</p>
               </div>
               <div className="official-note"><span>合规接入</span><p>小红书 Ark 官方开放平台用于商品、订单和库存；站内笔记与热词需接入获得授权的内容数据服务。本工具不会使用账号 Cookie 或自动登录方式采集。</p></div>
+              <div className="push-adapter">
+                <div><span className="source-logo small">IN</span><div><strong>标准数据推送入口</strong><small>适配服务商、内部数据任务或本地采集器的 JSON 输出</small></div></div>
+                <code>POST /api/ingest</code>
+                <p>请求头：Authorization: Bearer 你在上方保存的令牌</p>
+                <code>{`{ "date":"2026-07-26", "keyword":"FPS", "notes":[...] }`}</code>
+                <code>{`{ "date":"2026-07-26", "keywords":[...] }`}</code>
+                <small>推送后自动字段映射、去除无效记录、按热度排序并保存；无需把浏览器 Cookie 上传到后台。</small>
+              </div>
               {source.last_test_message && <div className={`test-result ${source.last_test_status}`}><span>{source.last_test_status === "success" ? "✓" : "!"}</span><div><strong>{source.last_test_message}</strong><small>{source.last_test_at ? new Date(source.last_test_at).toLocaleString("zh-CN") : ""}</small></div></div>}
               <div className="editor-actions">
                 <button className="outline" disabled={testingSource || savingSource} onClick={testSource}>{testingSource ? "测试中…" : "测试连接"}</button>
