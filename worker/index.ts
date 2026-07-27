@@ -7,6 +7,7 @@ interface Env {
   DB: D1Database;
   NOTES_API_URL?: string;
   NOTES_API_TOKEN?: string;
+  KEYWORDS_API_URL?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -30,6 +31,15 @@ type ProviderNote = {
   likes: number;
   saves: number;
   score: number;
+};
+
+type ProviderKeyword = {
+  keyword: string;
+  track: string;
+  frequency: number;
+  heat: number;
+  growth: number;
+  relatedNotes: number;
 };
 
 // Each track keeps an independent previous-day Top 10 snapshot.
@@ -62,7 +72,47 @@ async function ensureSchema(db: D1Database) {
       started_at TEXT NOT NULL,
       finished_at TEXT
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS hot_keywords (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      keyword TEXT NOT NULL,
+      track TEXT NOT NULL,
+      frequency INTEGER NOT NULL DEFAULT 0,
+      heat REAL NOT NULL DEFAULT 0,
+      growth REAL NOT NULL DEFAULT 0,
+      related_notes INTEGER NOT NULL DEFAULT 0,
+      level TEXT NOT NULL,
+      stat_date TEXT NOT NULL,
+      collected_at TEXT NOT NULL
+    )`),
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS hot_keywords_day_word ON hot_keywords(stat_date, keyword, track)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS hot_keywords_day_heat ON hot_keywords(stat_date, heat)"),
   ]);
+}
+
+async function syncKeywords(env: Env, statDate: string) {
+  if (!env.KEYWORDS_API_URL || !env.NOTES_API_TOKEN) return 0;
+  const endpoint = new URL(env.KEYWORDS_API_URL);
+  endpoint.searchParams.set("date", statDate);
+  endpoint.searchParams.set("frequency", "medium,high");
+  endpoint.searchParams.set("min_heat", "80");
+  const response = await fetch(endpoint, {
+    headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
+  });
+  if (!response.ok) throw new Error(`热词接口返回 ${response.status}`);
+  const payload = await response.json() as { keywords?: ProviderKeyword[] } | ProviderKeyword[];
+  const keywords = (Array.isArray(payload) ? payload : payload.keywords ?? [])
+    .filter((item) => item.heat >= 80 && item.frequency >= 5000)
+    .sort((a, b) => b.heat - a.heat);
+  await env.DB.prepare("DELETE FROM hot_keywords WHERE stat_date=?").bind(statDate).run();
+  if (keywords.length) {
+    await env.DB.batch(keywords.map((item) =>
+      env.DB.prepare(`INSERT INTO hot_keywords
+        (keyword,track,frequency,heat,growth,related_notes,level,stat_date,collected_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`)
+        .bind(item.keyword, item.track, item.frequency, item.heat, item.growth, item.relatedNotes, item.frequency >= 20000 ? "高频" : "中频", statDate, new Date().toISOString()),
+    ));
+  }
+  return keywords.length;
 }
 
 function yesterdayInShanghai() {
@@ -113,10 +163,11 @@ async function syncPreviousDay(env: Env) {
       }
       total += topTen.length;
     }
+    const keywordCount = await syncKeywords(env, statDate);
     await env.DB.prepare(
       "UPDATE sync_runs SET status='success', note_count=?, finished_at=? WHERE id=?",
     ).bind(total, new Date().toISOString(), run?.id).run();
-    return { ok: true, status: "success", statDate, count: total };
+    return { ok: true, status: "success", statDate, count: total, keywordCount };
   } catch (error) {
     const message = error instanceof Error ? error.message : "同步失败";
     await env.DB.prepare(
@@ -138,6 +189,16 @@ async function apiResponse(request: Request, env: Env) {
       : env.DB.prepare("SELECT * FROM hot_notes WHERE stat_date=? ORDER BY track, rank").bind(date);
     const result = await query.all();
     return Response.json({ date, notes: result.results });
+  }
+
+  if (url.pathname === "/api/keywords" && request.method === "GET") {
+    const track = url.searchParams.get("track");
+    const date = url.searchParams.get("date") || yesterdayInShanghai();
+    const query = track && track !== "全部"
+      ? env.DB.prepare("SELECT * FROM hot_keywords WHERE stat_date=? AND track=? ORDER BY heat DESC").bind(date, track)
+      : env.DB.prepare("SELECT * FROM hot_keywords WHERE stat_date=? ORDER BY heat DESC").bind(date);
+    const result = await query.all();
+    return Response.json({ date, keywords: result.results });
   }
 
   if (url.pathname === "/api/sync" && request.method === "POST") {

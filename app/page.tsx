@@ -42,8 +42,20 @@ const notes: Note[] = noteSeeds.map((note) => ({
 
 const categories = ["全部", "穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行"];
 
+const hotWords = [
+  { word: "夏日显白", track: "穿搭", frequency: 28640, heat: 98.7, growth: 42.6, level: "高频", related: 1280 },
+  { word: "黄黑皮友好", track: "美妆", frequency: 24190, heat: 96.2, growth: 38.4, level: "高频", related: 986 },
+  { word: "通勤松弛感", track: "穿搭", frequency: 19860, heat: 94.8, growth: 56.9, level: "高频", related: 764 },
+  { word: "敏感肌空瓶", track: "护肤", frequency: 17620, heat: 92.5, growth: 31.7, level: "高频", related: 691 },
+  { word: "低成本精致", track: "生活方式", frequency: 14980, heat: 90.1, growth: 67.3, level: "中频", related: 548 },
+  { word: "云朵包", track: "箱包", frequency: 12740, heat: 88.6, growth: 29.8, level: "中频", related: 426 },
+  { word: "治愈系香气", track: "家居", frequency: 11580, heat: 86.9, growth: 44.2, level: "中频", related: 391 },
+  { word: "周末微度假", track: "旅行", frequency: 10620, heat: 85.3, growth: 51.6, level: "中频", related: 365 },
+];
+type HotWord = (typeof hotWords)[number];
+
 export default function Home() {
-  const [active, setActive] = useState<"overview" | "products" | "notes">("overview");
+  const [active, setActive] = useState<"overview" | "products" | "notes" | "keywords">("overview");
   const [products, setProducts] = useState(initialProducts);
   const [category, setCategory] = useState("全部");
   const [query, setQuery] = useState("");
@@ -51,6 +63,9 @@ export default function Home() {
   const [syncing, setSyncing] = useState(false);
   const [noteRows, setNoteRows] = useState<Note[]>(notes);
   const [dataSource, setDataSource] = useState<"演示数据" | "授权接口">("演示数据");
+  const [wordTrack, setWordTrack] = useState("全部");
+  const [wordQuery, setWordQuery] = useState("");
+  const [hotWordRows, setHotWordRows] = useState<HotWord[]>(hotWords);
 
   const loadNotes = async () => {
     try {
@@ -75,8 +90,30 @@ export default function Home() {
     }
   };
 
+  const loadKeywords = async () => {
+    try {
+      const response = await fetch("/api/keywords");
+      const payload = await response.json() as { keywords?: Array<Record<string, unknown>> };
+      if (payload.keywords?.length) {
+        setHotWordRows(payload.keywords.map((item) => ({
+          word: String(item.keyword),
+          track: String(item.track),
+          frequency: Number(item.frequency),
+          heat: Number(item.heat),
+          growth: Number(item.growth),
+          level: String(item.level),
+          related: Number(item.related_notes),
+        })));
+        setDataSource("授权接口");
+      }
+    } catch {
+      // Keep the clearly labeled demonstration set until an authorized source is configured.
+    }
+  };
+
   useEffect(() => {
     void loadNotes();
+    void loadKeywords();
   }, []);
 
   const showToast = (message: string) => {
@@ -103,6 +140,7 @@ export default function Home() {
       const result = await response.json() as { ok: boolean; count?: number; status?: string };
       if (result.ok) {
         await loadNotes();
+        await loadKeywords();
         showToast(`已完成昨日榜单归档，共 ${result.count ?? 0} 条`);
       } else if (result.status === "waiting_for_api") {
         showToast("定时任务已就绪，等待配置授权数据接口");
@@ -126,10 +164,19 @@ export default function Home() {
     [category, query, noteRows],
   );
 
+  const filteredWords = useMemo(
+    () => hotWordRows.filter((item) =>
+      (wordTrack === "全部" || item.track === wordTrack) &&
+      item.word.includes(wordQuery),
+    ),
+    [wordTrack, wordQuery, hotWordRows],
+  );
+
   const nav = [
     { key: "overview" as const, icon: "⌂", label: "工作台" },
     { key: "products" as const, icon: "▣", label: "商品管理" },
     { key: "notes" as const, icon: "✦", label: "热门笔记" },
+    { key: "keywords" as const, icon: "⌁", label: "热词雷达" },
   ];
 
   return (
@@ -157,7 +204,7 @@ export default function Home() {
 
       <section className="content">
         <header className="topbar">
-          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : "早上好，今天也要稳稳增长"}</h1></div>
+          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : active === "keywords" ? "热词雷达" : "早上好，今天也要稳稳增长"}</h1></div>
           <div className="header-actions"><button className="icon-btn">⌕</button><button className="icon-btn">♧<span className="notify" /></button><button className="primary" onClick={runSync}>{syncing ? "同步中…" : "↻ 立即同步"}</button></div>
         </header>
 
@@ -216,6 +263,53 @@ export default function Home() {
             </div>
             <div className="record-summary"><span>当前分类：<b>{category}</b></span><span>收录规则：昨日各赛道综合热度前 10</span><span>自动执行：每天 09:00</span><span>数据源：<b>{dataSource}</b></span></div>
             <NoteTable rows={filteredNotes} />
+          </section>
+        )}
+
+        {active === "keywords" && (
+          <section className="panel page-panel">
+            <div className="section-head">
+              <div><p className="eyebrow">KEYWORD RADAR</p><h3>站内中高频热词</h3><p>识别高频、高热度和快速增长词，为选题、标题与商品卖点提供参考。</p></div>
+              <button className="primary" onClick={runSync}>{syncing ? "正在采集…" : "↻ 采集最新热词"}</button>
+            </div>
+            <div className="word-overview">
+              <div><span>收录热词</span><strong>1,286</strong><small>昨日新增 96</small></div>
+              <div><span>高频词</span><strong>328</strong><small>频次 ≥ 20,000</small></div>
+              <div><span>中频词</span><strong>958</strong><small>频次 5,000–19,999</small></div>
+              <div><span>增长最快</span><strong>+67.3%</strong><small>低成本精致</small></div>
+            </div>
+            <div className="filterbar">
+              <div className="search"><span>⌕</span><input aria-label="搜索热词" value={wordQuery} onChange={(e) => setWordQuery(e.target.value)} placeholder="搜索关键词" /></div>
+              <div className="tabs">{categories.map((item) => <button key={item} onClick={() => setWordTrack(item)} className={wordTrack === item ? "selected" : ""}>{item}</button>)}</div>
+            </div>
+            <div className="record-summary"><span>统计范围：<b>小红书站内</b></span><span>筛选标准：中高频且热度 ≥ 80</span><span>自动执行：每天 09:00</span><span>数据源：<b>{dataSource}</b></span></div>
+            <div className="word-layout">
+              <div className="word-cloud">
+                <p className="eyebrow">TREND CLOUD</p>
+                <h4>昨日热词云</h4>
+                <div className="cloud-body">
+                  {filteredWords.map((item, index) => (
+                    <a key={item.word} className={`cloud-word cw${index % 5}`} href={`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(item.word)}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: `${14 + (item.heat - 80) * .65}px` }}>{item.word}</a>
+                  ))}
+                </div>
+                <small>词越大，综合热度越高 · 点击可查看站内搜索结果</small>
+              </div>
+              <div className="word-table-wrap">
+                <table className="word-table">
+                  <thead><tr><th>关键词</th><th>赛道</th><th>出现频次</th><th>热度</th><th>增速</th><th>相关笔记</th></tr></thead>
+                  <tbody>{filteredWords.map((item) => (
+                    <tr key={item.word}>
+                      <td><a href={`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(item.word)}`} target="_blank" rel="noopener noreferrer"><strong>{item.word}</strong><span className={`freq-level ${item.level}`}>{item.level}</span></a></td>
+                      <td><span className="category-tag">{item.track}</span></td>
+                      <td>{item.frequency.toLocaleString()}</td>
+                      <td><div className="score"><b>{item.heat}</b><span><i style={{ width: `${item.heat}%` }} /></span></div></td>
+                      <td><span className="growth">↑ {item.growth}%</span></td>
+                      <td>{item.related.toLocaleString()} 篇</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </div>
           </section>
         )}
       </section>

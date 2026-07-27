@@ -31,3 +31,23 @@ export const syncRuns = sqliteTable("sync_runs", {
   startedAt: text("started_at").notNull(),
   finishedAt: text("finished_at"),
 });
+
+export const hotKeywords = sqliteTable(
+  "hot_keywords",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    keyword: text("keyword").notNull(),
+    track: text("track").notNull(),
+    frequency: integer("frequency").notNull().default(0),
+    heat: real("heat").notNull().default(0),
+    growth: real("growth").notNull().default(0),
+    relatedNotes: integer("related_notes").notNull().default(0),
+    level: text("level").notNull(),
+    statDate: text("stat_date").notNull(),
+    collectedAt: text("collected_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("hot_keywords_day_word").on(table.statDate, table.keyword, table.track),
+    index("hot_keywords_day_heat").on(table.statDate, table.heat),
+  ],
+);
