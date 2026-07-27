@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Product = {
   id: string;
@@ -21,7 +21,7 @@ const initialProducts: Product[] = [
   { id: "SKU-240705", name: "香氛护手霜礼盒", category: "个护", price: 168, stock: 18, sales: 1450, status: "已下架", tone: "rose" },
 ];
 
-const notes = [
+const noteSeeds = [
   { rank: 1, title: "黄黑皮也能穿的夏日显白公式", author: "柚子气泡水", category: "穿搭", likes: "8.6万", saves: "3.2万", score: 98.6, tag: "爆发" },
   { rank: 2, title: "把海边的风穿在身上｜度假感穿搭", author: "小岛日记", category: "穿搭", likes: "7.9万", saves: "2.8万", score: 96.4, tag: "爆发" },
   { rank: 3, title: "通勤包里装什么？极简女孩的一天", author: "Momo的衣橱", category: "箱包", likes: "6.3万", saves: "2.5万", score: 94.8, tag: "上升" },
@@ -34,6 +34,12 @@ const notes = [
   { rank: 10, title: "周末48小时江南小城路线", author: "野生旅行菌", category: "旅行", likes: "2.8万", saves: "2.2万", score: 83.5, tag: "新入榜" },
 ];
 
+type Note = (typeof noteSeeds)[number] & { url: string };
+const notes: Note[] = noteSeeds.map((note) => ({
+  ...note,
+  url: `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(note.title)}`,
+}));
+
 const categories = ["全部", "穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行"];
 
 export default function Home() {
@@ -43,6 +49,35 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [toast, setToast] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [noteRows, setNoteRows] = useState<Note[]>(notes);
+  const [dataSource, setDataSource] = useState<"演示数据" | "授权接口">("演示数据");
+
+  const loadNotes = async () => {
+    try {
+      const response = await fetch("/api/notes");
+      const payload = await response.json() as { notes?: Array<Record<string, unknown>> };
+      if (payload.notes?.length) {
+        setNoteRows(payload.notes.map((note) => ({
+          rank: Number(note.rank),
+          title: String(note.title),
+          author: String(note.author),
+          category: String(note.track),
+          likes: Number(note.likes).toLocaleString("zh-CN"),
+          saves: Number(note.saves).toLocaleString("zh-CN"),
+          score: Number(note.score),
+          tag: "已归档",
+          url: String(note.note_url),
+        })));
+        setDataSource("授权接口");
+      }
+    } catch {
+      setDataSource("演示数据");
+    }
+  };
+
+  useEffect(() => {
+    void loadNotes();
+  }, []);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -61,22 +96,34 @@ export default function Home() {
     showToast(`${target?.name}已${target?.status === "在售" ? "下架" : "上架"}`);
   };
 
-  const runSync = () => {
+  const runSync = async () => {
     setSyncing(true);
-    window.setTimeout(() => {
+    try {
+      const response = await fetch("/api/sync", { method: "POST" });
+      const result = await response.json() as { ok: boolean; count?: number; status?: string };
+      if (result.ok) {
+        await loadNotes();
+        showToast(`已完成昨日榜单归档，共 ${result.count ?? 0} 条`);
+      } else if (result.status === "waiting_for_api") {
+        showToast("定时任务已就绪，等待配置授权数据接口");
+      } else {
+        showToast("本次同步未完成，请检查数据接口");
+      }
+    } catch {
+      showToast("同步服务暂时不可用");
+    } finally {
       setSyncing(false);
-      showToast("热门笔记已更新，10 个分类记录完成");
-    }, 1100);
+    }
   };
 
   const filteredNotes = useMemo(
     () =>
-      notes.filter(
+      noteRows.filter(
         (note) =>
           (category === "全部" || note.category === category) &&
           (note.title.includes(query) || note.author.includes(query)),
       ),
-    [category, query],
+    [category, query, noteRows],
   );
 
   const nav = [
@@ -101,7 +148,7 @@ export default function Home() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="mini-card"><span className="pulse" /><div><strong>自动任务运行中</strong><small>下一次采集 14:00</small></div></div>
+          <div className="mini-card"><span className="pulse" /><div><strong>自动任务运行中</strong><small>每天 09:00 采集昨日榜单</small></div></div>
           <button className="nav-item"><span>⚙</span>采集规则</button>
           <button className="nav-item"><span>?</span>帮助中心</button>
           <div className="profile"><span className="avatar">L</span><div><strong>鹿岛商店</strong><small>运营账号</small></div><span>⋯</span></div>
@@ -123,8 +170,8 @@ export default function Home() {
               </div>
               <div className="task-card">
                 <div className="section-head"><div><p className="eyebrow">AUTOMATION</p><h3>自动化任务</h3></div><span className="live">运行中</span></div>
-                <div className="task-row"><span className="task-icon mint">↗</span><div><strong>热门笔记采集</strong><small>每 2 小时自动执行</small></div><b>10:02</b></div>
-                <div className="task-row"><span className="task-icon lilac">▤</span><div><strong>分类 Top 10 归档</strong><small>每日 20:00 汇总</small></div><b>昨天</b></div>
+                <div className="task-row"><span className="task-icon mint">↗</span><div><strong>热门笔记采集</strong><small>每天 09:00 自动执行</small></div><b>明天</b></div>
+                <div className="task-row"><span className="task-icon lilac">▤</span><div><strong>分类 Top 10 归档</strong><small>统计前一天各赛道榜单</small></div><b>昨日</b></div>
                 <div className="task-row"><span className="task-icon yellow">◫</span><div><strong>库存状态检查</strong><small>低库存自动提醒</small></div><b>09:30</b></div>
                 <button className="text-btn">管理全部任务 →</button>
               </div>
@@ -139,7 +186,7 @@ export default function Home() {
 
             <section className="panel">
               <div className="section-head"><div><p className="eyebrow">TRENDING NOW</p><h3>今日热门笔记</h3><p>基于互动量、增速与收藏价值综合排序</p></div><button className="outline" onClick={() => setActive("notes")}>查看完整榜单 →</button></div>
-              <NoteTable rows={notes.slice(0, 5)} />
+              <NoteTable rows={noteRows.slice(0, 5)} />
             </section>
           </>
         )}
@@ -167,7 +214,7 @@ export default function Home() {
               <div className="search"><span>⌕</span><input aria-label="搜索笔记" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标题或作者" /></div>
               <div className="tabs">{categories.map((item) => <button key={item} onClick={() => setCategory(item)} className={category === item ? "selected" : ""}>{item}</button>)}</div>
             </div>
-            <div className="record-summary"><span>当前分类：<b>{category}</b></span><span>收录规则：综合热度前 10</span><span>最后更新：10:02</span></div>
+            <div className="record-summary"><span>当前分类：<b>{category}</b></span><span>收录规则：昨日各赛道综合热度前 10</span><span>自动执行：每天 09:00</span><span>数据源：<b>{dataSource}</b></span></div>
             <NoteTable rows={filteredNotes} />
           </section>
         )}
@@ -177,7 +224,7 @@ export default function Home() {
   );
 }
 
-function NoteTable({ rows }: { rows: typeof notes }) {
+function NoteTable({ rows }: { rows: Note[] }) {
   return (
     <div className="table-wrap">
       <table>
@@ -186,7 +233,7 @@ function NoteTable({ rows }: { rows: typeof notes }) {
           {rows.map((note) => (
             <tr key={note.rank}>
               <td><span className={`rank r${note.rank}`}>{note.rank}</span></td>
-              <td><div className="note-title"><span className={`note-thumb n${(note.rank % 5) + 1}`}>0{note.rank}</span><div><strong>{note.title}</strong><small>@{note.author}</small></div></div></td>
+              <td><div className="note-title"><span className={`note-thumb n${(note.rank % 5) + 1}`}>0{note.rank}</span><div><a href={note.url} target="_blank" rel="noopener noreferrer" title="打开小红书笔记">{note.title}<span className="external-link">↗</span></a><small>@{note.author}</small></div></div></td>
               <td><span className="category-tag">{note.category}</span></td>
               <td><div className="engagement"><span>♥ {note.likes}</span><span>☆ {note.saves}</span></div></td>
               <td><div className="score"><b>{note.score}</b><span><i style={{ width: `${note.score}%` }} /></span></div></td>

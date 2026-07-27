@@ -1,10 +1,12 @@
-/** Cloudflare Worker entry point for the vinext-starter template. */
+/** Cloudflare Worker entry point for the content operations dashboard. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  NOTES_API_URL?: string;
+  NOTES_API_TOKEN?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -19,16 +21,137 @@ interface ExecutionContext {
   passThroughOnException(): void;
 }
 
-// Image security config. SVG sources with .svg extension auto-skip the
-// optimization endpoint on the client side (served directly, no proxy).
-// To route SVGs through the optimizer (with security headers), set
-// dangerouslyAllowSVG: true in next.config.js and uncomment below:
-// const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
+type ProviderNote = {
+  id: string;
+  title: string;
+  author: string;
+  track: string;
+  url: string;
+  likes: number;
+  saves: number;
+  score: number;
+};
+
+const tracks = ["穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行", "母婴"];
+
+async function ensureSchema(db: D1Database) {
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS hot_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      author TEXT NOT NULL,
+      track TEXT NOT NULL,
+      note_url TEXT NOT NULL,
+      likes INTEGER NOT NULL DEFAULT 0,
+      saves INTEGER NOT NULL DEFAULT 0,
+      score REAL NOT NULL DEFAULT 0,
+      rank INTEGER NOT NULL,
+      stat_date TEXT NOT NULL,
+      collected_at TEXT NOT NULL
+    )`),
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS hot_notes_day_track_rank ON hot_notes(stat_date, track, rank)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS hot_notes_day_track ON hot_notes(stat_date, track)"),
+    db.prepare(`CREATE TABLE IF NOT EXISTS sync_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stat_date TEXT NOT NULL,
+      status TEXT NOT NULL,
+      note_count INTEGER NOT NULL DEFAULT 0,
+      message TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    )`),
+  ]);
+}
+
+function yesterdayInShanghai() {
+  const now = new Date();
+  const shanghai = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  shanghai.setUTCDate(shanghai.getUTCDate() - 1);
+  return shanghai.toISOString().slice(0, 10);
+}
+
+async function syncPreviousDay(env: Env) {
+  await ensureSchema(env.DB);
+  const statDate = yesterdayInShanghai();
+  const startedAt = new Date().toISOString();
+  const run = await env.DB.prepare(
+    "INSERT INTO sync_runs (stat_date, status, started_at) VALUES (?, 'running', ?) RETURNING id",
+  ).bind(statDate, startedAt).first<{ id: number }>();
+
+  if (!env.NOTES_API_URL || !env.NOTES_API_TOKEN) {
+    await env.DB.prepare(
+      "UPDATE sync_runs SET status='waiting_for_api', message=?, finished_at=? WHERE id=?",
+    ).bind("尚未配置授权笔记数据接口", new Date().toISOString(), run?.id).run();
+    return { ok: false, status: "waiting_for_api", statDate, count: 0 };
+  }
+
+  try {
+    let total = 0;
+    for (const track of tracks) {
+      const endpoint = new URL(env.NOTES_API_URL);
+      endpoint.searchParams.set("track", track);
+      endpoint.searchParams.set("date", statDate);
+      endpoint.searchParams.set("limit", "10");
+      const response = await fetch(endpoint, {
+        headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
+      });
+      if (!response.ok) throw new Error(`数据接口返回 ${response.status}`);
+      const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
+      const sourceNotes = Array.isArray(payload) ? payload : payload.notes ?? [];
+      const topTen = sourceNotes.sort((a, b) => b.score - a.score).slice(0, 10);
+
+      await env.DB.prepare("DELETE FROM hot_notes WHERE stat_date=? AND track=?").bind(statDate, track).run();
+      if (topTen.length) {
+        await env.DB.batch(topTen.map((note, index) =>
+          env.DB.prepare(`INSERT INTO hot_notes
+            (source_id,title,author,track,note_url,likes,saves,score,rank,stat_date,collected_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(note.id, note.title, note.author, track, note.url, note.likes, note.saves, note.score, index + 1, statDate, new Date().toISOString()),
+        ));
+      }
+      total += topTen.length;
+    }
+    await env.DB.prepare(
+      "UPDATE sync_runs SET status='success', note_count=?, finished_at=? WHERE id=?",
+    ).bind(total, new Date().toISOString(), run?.id).run();
+    return { ok: true, status: "success", statDate, count: total };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "同步失败";
+    await env.DB.prepare(
+      "UPDATE sync_runs SET status='failed', message=?, finished_at=? WHERE id=?",
+    ).bind(message, new Date().toISOString(), run?.id).run();
+    return { ok: false, status: "failed", statDate, count: 0, message };
+  }
+}
+
+async function apiResponse(request: Request, env: Env) {
+  const url = new URL(request.url);
+  await ensureSchema(env.DB);
+
+  if (url.pathname === "/api/notes" && request.method === "GET") {
+    const track = url.searchParams.get("track");
+    const date = url.searchParams.get("date") || yesterdayInShanghai();
+    const query = track && track !== "全部"
+      ? env.DB.prepare("SELECT * FROM hot_notes WHERE stat_date=? AND track=? ORDER BY rank LIMIT 10").bind(date, track)
+      : env.DB.prepare("SELECT * FROM hot_notes WHERE stat_date=? ORDER BY track, rank").bind(date);
+    const result = await query.all();
+    return Response.json({ date, notes: result.results });
+  }
+
+  if (url.pathname === "/api/sync" && request.method === "POST") {
+    return Response.json(await syncPreviousDay(env));
+  }
+  return null;
+}
 
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-
+    if (url.pathname.startsWith("/api/")) {
+      const response = await apiResponse(request, env);
+      if (response) return response;
+    }
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
       return handleImageOptimization(request, {
@@ -39,8 +162,10 @@ const worker = {
         },
       }, allowedWidths);
     }
-
     return handler.fetch(request, env, ctx);
+  },
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(syncPreviousDay(env));
   },
 };
 
