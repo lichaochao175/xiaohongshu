@@ -1,0 +1,201 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+type Product = {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  stock: number;
+  sales: number;
+  status: "在售" | "已下架";
+  tone: string;
+};
+
+const initialProducts: Product[] = [
+  { id: "SKU-240701", name: "夏日冰感防晒衣", category: "服饰", price: 189, stock: 86, sales: 1248, status: "在售", tone: "peach" },
+  { id: "SKU-240702", name: "轻盈云朵托特包", category: "箱包", price: 259, stock: 42, sales: 896, status: "在售", tone: "blue" },
+  { id: "SKU-240703", name: "氨基酸净透洁面", category: "护肤", price: 119, stock: 0, sales: 2156, status: "已下架", tone: "mint" },
+  { id: "SKU-240704", name: "复古方框太阳镜", category: "配饰", price: 139, stock: 125, sales: 632, status: "在售", tone: "violet" },
+  { id: "SKU-240705", name: "香氛护手霜礼盒", category: "个护", price: 168, stock: 18, sales: 1450, status: "已下架", tone: "rose" },
+];
+
+const notes = [
+  { rank: 1, title: "黄黑皮也能穿的夏日显白公式", author: "柚子气泡水", category: "穿搭", likes: "8.6万", saves: "3.2万", score: 98.6, tag: "爆发" },
+  { rank: 2, title: "把海边的风穿在身上｜度假感穿搭", author: "小岛日记", category: "穿搭", likes: "7.9万", saves: "2.8万", score: 96.4, tag: "爆发" },
+  { rank: 3, title: "通勤包里装什么？极简女孩的一天", author: "Momo的衣橱", category: "箱包", likes: "6.3万", saves: "2.5万", score: 94.8, tag: "上升" },
+  { rank: 4, title: "敏感肌空瓶记：真正会回购的5样", author: "栗子酱", category: "护肤", likes: "5.8万", saves: "3.7万", score: 93.2, tag: "上升" },
+  { rank: 5, title: "百元墨镜也能戴出高级感", author: "七七不迟到", category: "配饰", likes: "4.9万", saves: "1.9万", score: 90.5, tag: "稳定" },
+  { rank: 6, title: "夏天不脱妆的小心机都在这里", author: "桃桃实验室", category: "美妆", likes: "4.4万", saves: "2.1万", score: 89.1, tag: "稳定" },
+  { rank: 7, title: "租房也能拥有的治愈系香气", author: "晚风收藏家", category: "家居", likes: "3.9万", saves: "1.8万", score: 87.7, tag: "上升" },
+  { rank: 8, title: "一周轻食不重样，打工人收藏", author: "吃饭研究所", category: "美食", likes: "3.6万", saves: "2.9万", score: 86.3, tag: "稳定" },
+  { rank: 9, title: "我的低成本精致生活清单", author: "慢慢生活", category: "生活方式", likes: "3.2万", saves: "1.6万", score: 84.9, tag: "稳定" },
+  { rank: 10, title: "周末48小时江南小城路线", author: "野生旅行菌", category: "旅行", likes: "2.8万", saves: "2.2万", score: 83.5, tag: "新入榜" },
+];
+
+const categories = ["全部", "穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行"];
+
+export default function Home() {
+  const [active, setActive] = useState<"overview" | "products" | "notes">("overview");
+  const [products, setProducts] = useState(initialProducts);
+  const [category, setCategory] = useState("全部");
+  const [query, setQuery] = useState("");
+  const [toast, setToast] = useState("");
+  const [syncing, setSyncing] = useState(false);
+
+  const showToast = (message: string) => {
+    setToast(message);
+    window.setTimeout(() => setToast(""), 2200);
+  };
+
+  const toggleProduct = (id: string) => {
+    setProducts((current) =>
+      current.map((product) =>
+        product.id === id
+          ? { ...product, status: product.status === "在售" ? "已下架" : "在售" }
+          : product,
+      ),
+    );
+    const target = products.find((product) => product.id === id);
+    showToast(`${target?.name}已${target?.status === "在售" ? "下架" : "上架"}`);
+  };
+
+  const runSync = () => {
+    setSyncing(true);
+    window.setTimeout(() => {
+      setSyncing(false);
+      showToast("热门笔记已更新，10 个分类记录完成");
+    }, 1100);
+  };
+
+  const filteredNotes = useMemo(
+    () =>
+      notes.filter(
+        (note) =>
+          (category === "全部" || note.category === category) &&
+          (note.title.includes(query) || note.author.includes(query)),
+      ),
+    [category, query],
+  );
+
+  const nav = [
+    { key: "overview" as const, icon: "⌂", label: "工作台" },
+    { key: "products" as const, icon: "▣", label: "商品管理" },
+    { key: "notes" as const, icon: "✦", label: "热门笔记" },
+  ];
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">小</span>
+          <div><strong>小红管家</strong><small>内容电商工作台</small></div>
+        </div>
+        <nav>
+          <p className="nav-title">运营中心</p>
+          {nav.map((item) => (
+            <button key={item.key} className={active === item.key ? "nav-item active" : "nav-item"} onClick={() => setActive(item.key)}>
+              <span>{item.icon}</span>{item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="mini-card"><span className="pulse" /><div><strong>自动任务运行中</strong><small>下一次采集 14:00</small></div></div>
+          <button className="nav-item"><span>⚙</span>采集规则</button>
+          <button className="nav-item"><span>?</span>帮助中心</button>
+          <div className="profile"><span className="avatar">L</span><div><strong>鹿岛商店</strong><small>运营账号</small></div><span>⋯</span></div>
+        </div>
+      </aside>
+
+      <section className="content">
+        <header className="topbar">
+          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : "早上好，今天也要稳稳增长"}</h1></div>
+          <div className="header-actions"><button className="icon-btn">⌕</button><button className="icon-btn">♧<span className="notify" /></button><button className="primary" onClick={runSync}>{syncing ? "同步中…" : "↻ 立即同步"}</button></div>
+        </header>
+
+        {active === "overview" && (
+          <>
+            <section className="hero-grid">
+              <div className="hero-card">
+                <div><span className="status-pill"><i /> 今日数据已更新</span><h2>热门趋势，<br />一眼掌握。</h2><p>自动筛选高热笔记，按类型沉淀灵感，让每一次内容决策都有依据。</p><button onClick={() => setActive("notes")}>查看今日榜单 <span>→</span></button></div>
+                <div className="trend-art"><div className="orbit o1" /><div className="orbit o2" /><div className="sun">TOP<br /><b>10</b></div><span className="spark s1">✦</span><span className="spark s2">✦</span></div>
+              </div>
+              <div className="task-card">
+                <div className="section-head"><div><p className="eyebrow">AUTOMATION</p><h3>自动化任务</h3></div><span className="live">运行中</span></div>
+                <div className="task-row"><span className="task-icon mint">↗</span><div><strong>热门笔记采集</strong><small>每 2 小时自动执行</small></div><b>10:02</b></div>
+                <div className="task-row"><span className="task-icon lilac">▤</span><div><strong>分类 Top 10 归档</strong><small>每日 20:00 汇总</small></div><b>昨天</b></div>
+                <div className="task-row"><span className="task-icon yellow">◫</span><div><strong>库存状态检查</strong><small>低库存自动提醒</small></div><b>09:30</b></div>
+                <button className="text-btn">管理全部任务 →</button>
+              </div>
+            </section>
+
+            <section className="metrics">
+              <div className="metric"><span className="metric-icon red">♥</span><div><p>今日收录笔记</p><strong>128</strong><small className="up">↑ 18.5% <i>较昨日</i></small></div></div>
+              <div className="metric"><span className="metric-icon blue">▥</span><div><p>覆盖内容类型</p><strong>10</strong><small>全部分类已更新</small></div></div>
+              <div className="metric"><span className="metric-icon green">◉</span><div><p>在售商品</p><strong>{products.filter((p) => p.status === "在售").length}</strong><small className="up">↑ 2 <i>本周上新</i></small></div></div>
+              <div className="metric"><span className="metric-icon orange">↗</span><div><p>平均热度指数</p><strong>91.6</strong><small className="up">↑ 6.2%</small></div></div>
+            </section>
+
+            <section className="panel">
+              <div className="section-head"><div><p className="eyebrow">TRENDING NOW</p><h3>今日热门笔记</h3><p>基于互动量、增速与收藏价值综合排序</p></div><button className="outline" onClick={() => setActive("notes")}>查看完整榜单 →</button></div>
+              <NoteTable rows={notes.slice(0, 5)} />
+            </section>
+          </>
+        )}
+
+        {active === "products" && (
+          <section className="panel page-panel">
+            <div className="section-head"><div><p className="eyebrow">PRODUCTS</p><h3>商品上下架</h3><p>统一查看库存与销售状态，快速调整店铺商品。</p></div><button className="primary" onClick={() => showToast("商品目录已同步")}>＋ 同步商品</button></div>
+            <div className="product-grid">
+              {products.map((product) => (
+                <article className="product-card" key={product.id}>
+                  <div className={`product-cover ${product.tone}`}><span>{product.category.slice(0, 1)}</span><em>{product.status}</em></div>
+                  <div className="product-info"><small>{product.id}</small><h4>{product.name}</h4><div className="product-data"><b>¥{product.price}</b><span>库存 {product.stock}</span><span>已售 {product.sales}</span></div>
+                    <button className={product.status === "在售" ? "danger-outline" : "success-btn"} disabled={product.stock === 0 && product.status === "已下架"} onClick={() => toggleProduct(product.id)}>{product.stock === 0 && product.status === "已下架" ? "库存不足" : product.status === "在售" ? "下架商品" : "重新上架"}</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {active === "notes" && (
+          <section className="panel page-panel">
+            <div className="section-head"><div><p className="eyebrow">CONTENT INTELLIGENCE</p><h3>分类热门 Top 10</h3><p>每类自动保留热度最高的 10 条笔记，便于选题与复盘。</p></div><button className="primary" onClick={runSync}>{syncing ? "正在采集…" : "↻ 采集最新笔记"}</button></div>
+            <div className="filterbar">
+              <div className="search"><span>⌕</span><input aria-label="搜索笔记" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标题或作者" /></div>
+              <div className="tabs">{categories.map((item) => <button key={item} onClick={() => setCategory(item)} className={category === item ? "selected" : ""}>{item}</button>)}</div>
+            </div>
+            <div className="record-summary"><span>当前分类：<b>{category}</b></span><span>收录规则：综合热度前 10</span><span>最后更新：10:02</span></div>
+            <NoteTable rows={filteredNotes} />
+          </section>
+        )}
+      </section>
+      {toast && <div className="toast"><span>✓</span>{toast}</div>}
+    </main>
+  );
+}
+
+function NoteTable({ rows }: { rows: typeof notes }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>排名</th><th>笔记内容</th><th>类型</th><th>互动表现</th><th>热度指数</th><th>趋势</th></tr></thead>
+        <tbody>
+          {rows.map((note) => (
+            <tr key={note.rank}>
+              <td><span className={`rank r${note.rank}`}>{note.rank}</span></td>
+              <td><div className="note-title"><span className={`note-thumb n${(note.rank % 5) + 1}`}>0{note.rank}</span><div><strong>{note.title}</strong><small>@{note.author}</small></div></div></td>
+              <td><span className="category-tag">{note.category}</span></td>
+              <td><div className="engagement"><span>♥ {note.likes}</span><span>☆ {note.saves}</span></div></td>
+              <td><div className="score"><b>{note.score}</b><span><i style={{ width: `${note.score}%` }} /></span></div></td>
+              <td><span className={`trend ${note.tag}`}>{note.tag === "爆发" ? "↗" : note.tag === "上升" ? "↑" : note.tag === "新入榜" ? "✦" : "—"} {note.tag}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length === 0 && <div className="empty">没有找到匹配的笔记</div>}
+    </div>
+  );
+}
