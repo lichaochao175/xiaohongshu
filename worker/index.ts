@@ -108,7 +108,7 @@ async function ensureSchema(db: D1Database) {
 async function syncTrackedKeywordNotes(env: Env, statDate: string) {
   if (!env.NOTES_API_URL || !env.NOTES_API_TOKEN) return 0;
   let total = 0;
-  for (const keyword of ["FPS", "射击游戏"]) {
+  for (const keyword of ["FPS", "射击游戏", "瓦陪"]) {
     const endpoint = new URL(env.NOTES_API_URL);
     endpoint.searchParams.set("keyword", keyword);
     endpoint.searchParams.set("date", statDate);
