@@ -29,6 +29,13 @@
       "when": 1785132848072,
       "tag": "0003_serious_madame_masque",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1785133308153,
+      "tag": "0004_first_pride",
+      "breakpoints": true
     }
   ]
 }

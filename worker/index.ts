@@ -42,6 +42,12 @@ type ProviderKeyword = {
   relatedNotes: number;
 };
 
+type SourceConfig = {
+  notesApiUrl: string;
+  keywordsApiUrl: string;
+  apiToken: string;
+};
+
 // Each track keeps an independent previous-day Top 10 snapshot.
 const tracks = ["穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行", "母婴"];
 
@@ -116,6 +122,19 @@ async function ensureSchema(db: D1Database) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS data_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      notes_api_url TEXT NOT NULL,
+      keywords_api_url TEXT NOT NULL,
+      api_token TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_test_status TEXT NOT NULL DEFAULT 'untested',
+      last_test_message TEXT,
+      last_test_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
   ]);
   const existingRules = await db.prepare("SELECT COUNT(*) AS count FROM collection_rules").first<{ count: number }>();
   if (!existingRules?.count) {
@@ -134,8 +153,20 @@ async function ensureSchema(db: D1Database) {
   }
 }
 
-async function syncTrackedKeywordNotes(env: Env, statDate: string) {
-  if (!env.NOTES_API_URL || !env.NOTES_API_TOKEN) return 0;
+async function getSourceConfig(env: Env): Promise<SourceConfig | null> {
+  const saved = await env.DB.prepare(
+    "SELECT notes_api_url, keywords_api_url, api_token FROM data_sources WHERE enabled=1 ORDER BY id DESC LIMIT 1",
+  ).first<{ notes_api_url: string; keywords_api_url: string; api_token: string }>();
+  if (saved?.notes_api_url && saved.api_token) {
+    return { notesApiUrl: saved.notes_api_url, keywordsApiUrl: saved.keywords_api_url, apiToken: saved.api_token };
+  }
+  if (env.NOTES_API_URL && env.NOTES_API_TOKEN) {
+    return { notesApiUrl: env.NOTES_API_URL, keywordsApiUrl: env.KEYWORDS_API_URL || env.NOTES_API_URL, apiToken: env.NOTES_API_TOKEN };
+  }
+  return null;
+}
+
+async function syncTrackedKeywordNotes(env: Env, statDate: string, source: SourceConfig) {
   const configured = await env.DB.prepare(
     "SELECT keywords, result_limit FROM collection_rules WHERE enabled=1 AND rule_type='keyword_notes'",
   ).all<{ keywords: string; result_limit: number }>();
@@ -148,12 +179,12 @@ async function syncTrackedKeywordNotes(env: Env, statDate: string) {
   if (!keywordLimits.size) return 0;
   let total = 0;
   for (const [keyword, limit] of keywordLimits) {
-    const endpoint = new URL(env.NOTES_API_URL);
+    const endpoint = new URL(source.notesApiUrl);
     endpoint.searchParams.set("keyword", keyword);
     endpoint.searchParams.set("date", statDate);
     endpoint.searchParams.set("limit", String(limit));
     const response = await fetch(endpoint, {
-      headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
+      headers: { Authorization: `Bearer ${source.apiToken}` },
     });
     if (!response.ok) throw new Error(`关键词笔记接口返回 ${response.status}`);
     const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
@@ -173,14 +204,14 @@ async function syncTrackedKeywordNotes(env: Env, statDate: string) {
   return total;
 }
 
-async function syncKeywords(env: Env, statDate: string) {
-  if (!env.KEYWORDS_API_URL || !env.NOTES_API_TOKEN) return 0;
-  const endpoint = new URL(env.KEYWORDS_API_URL);
+async function syncKeywords(env: Env, statDate: string, source: SourceConfig) {
+  if (!source.keywordsApiUrl) return 0;
+  const endpoint = new URL(source.keywordsApiUrl);
   endpoint.searchParams.set("date", statDate);
   endpoint.searchParams.set("frequency", "medium,high");
   endpoint.searchParams.set("min_heat", "80");
   const response = await fetch(endpoint, {
-    headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
+    headers: { Authorization: `Bearer ${source.apiToken}` },
   });
   if (!response.ok) throw new Error(`热词接口返回 ${response.status}`);
   const payload = await response.json() as { keywords?: ProviderKeyword[] } | ProviderKeyword[];
@@ -214,7 +245,8 @@ async function syncPreviousDay(env: Env) {
     "INSERT INTO sync_runs (stat_date, status, started_at) VALUES (?, 'running', ?) RETURNING id",
   ).bind(statDate, startedAt).first<{ id: number }>();
 
-  if (!env.NOTES_API_URL || !env.NOTES_API_TOKEN) {
+  const source = await getSourceConfig(env);
+  if (!source) {
     await env.DB.prepare(
       "UPDATE sync_runs SET status='waiting_for_api', message=?, finished_at=? WHERE id=?",
     ).bind("尚未配置授权笔记数据接口", new Date().toISOString(), run?.id).run();
@@ -224,12 +256,12 @@ async function syncPreviousDay(env: Env) {
   try {
     let total = 0;
     for (const track of tracks) {
-      const endpoint = new URL(env.NOTES_API_URL);
+      const endpoint = new URL(source.notesApiUrl);
       endpoint.searchParams.set("track", track);
       endpoint.searchParams.set("date", statDate);
       endpoint.searchParams.set("limit", "10");
       const response = await fetch(endpoint, {
-        headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
+        headers: { Authorization: `Bearer ${source.apiToken}` },
       });
       if (!response.ok) throw new Error(`数据接口返回 ${response.status}`);
       const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
@@ -247,8 +279,8 @@ async function syncPreviousDay(env: Env) {
       }
       total += topTen.length;
     }
-    const keywordCount = await syncKeywords(env, statDate);
-    const keywordNoteCount = await syncTrackedKeywordNotes(env, statDate);
+    const keywordCount = await syncKeywords(env, statDate, source);
+    const keywordNoteCount = await syncTrackedKeywordNotes(env, statDate, source);
     await env.DB.prepare(
       "UPDATE sync_runs SET status='success', note_count=?, finished_at=? WHERE id=?",
     ).bind(total, new Date().toISOString(), run?.id).run();
@@ -325,6 +357,60 @@ async function apiResponse(request: Request, env: Env) {
   if (ruleMatch && request.method === "DELETE") {
     await env.DB.prepare("DELETE FROM collection_rules WHERE id=?").bind(Number(ruleMatch[1])).run();
     return Response.json({ ok: true });
+  }
+
+  if (url.pathname === "/api/data-source" && request.method === "GET") {
+    const source = await env.DB.prepare(`SELECT id,name,notes_api_url,keywords_api_url,enabled,
+      last_test_status,last_test_message,last_test_at,created_at,updated_at
+      FROM data_sources ORDER BY id DESC LIMIT 1`).first();
+    return Response.json({ source: source ? { ...source, api_token: "••••••••" } : null });
+  }
+
+  if (url.pathname === "/api/data-source" && request.method === "PUT") {
+    const body = await request.json() as Record<string, unknown>;
+    const notesApiUrl = String(body.notes_api_url || "").trim();
+    const keywordsApiUrl = String(body.keywords_api_url || notesApiUrl).trim();
+    for (const candidate of [notesApiUrl, keywordsApiUrl]) {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:") return Response.json({ error: "接口地址必须使用 HTTPS" }, { status: 400 });
+    }
+    const existing = await env.DB.prepare("SELECT id,api_token FROM data_sources ORDER BY id DESC LIMIT 1").first<{ id: number; api_token: string }>();
+    const suppliedToken = String(body.api_token || "");
+    const apiToken = suppliedToken && suppliedToken !== "••••••••" ? suppliedToken : existing?.api_token || "";
+    if (!apiToken) return Response.json({ error: "请填写访问令牌" }, { status: 400 });
+    const now = new Date().toISOString();
+    if (existing) {
+      await env.DB.prepare(`UPDATE data_sources SET name=?,notes_api_url=?,keywords_api_url=?,api_token=?,enabled=?,updated_at=? WHERE id=?`)
+        .bind(String(body.name || "小红书授权数据源"), notesApiUrl, keywordsApiUrl, apiToken, body.enabled === false ? 0 : 1, now, existing.id).run();
+    } else {
+      await env.DB.prepare(`INSERT INTO data_sources
+        (name,notes_api_url,keywords_api_url,api_token,enabled,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?)`)
+        .bind(String(body.name || "小红书授权数据源"), notesApiUrl, keywordsApiUrl, apiToken, body.enabled === false ? 0 : 1, now, now).run();
+    }
+    return Response.json({ ok: true });
+  }
+
+  if (url.pathname === "/api/data-source/test" && request.method === "POST") {
+    const source = await getSourceConfig(env);
+    if (!source) return Response.json({ ok: false, message: "请先保存数据源配置" }, { status: 400 });
+    let ok = false;
+    let message = "";
+    try {
+      const endpoint = new URL(source.notesApiUrl);
+      endpoint.searchParams.set("keyword", "FPS");
+      endpoint.searchParams.set("date", yesterdayInShanghai());
+      endpoint.searchParams.set("limit", "1");
+      const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${source.apiToken}` } });
+      ok = response.ok;
+      message = response.ok ? "连接成功，接口已返回数据" : `接口返回状态 ${response.status}`;
+    } catch (error) {
+      message = error instanceof Error ? error.message : "连接失败";
+    }
+    const testedAt = new Date().toISOString();
+    await env.DB.prepare("UPDATE data_sources SET last_test_status=?,last_test_message=?,last_test_at=? WHERE enabled=1")
+      .bind(ok ? "success" : "failed", message, testedAt).run();
+    return Response.json({ ok, message, tested_at: testedAt }, { status: ok ? 200 : 502 });
   }
 
   if (url.pathname === "/api/sync" && request.method === "POST") {

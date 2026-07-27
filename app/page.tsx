@@ -69,6 +69,17 @@ type Rule = {
   enabled: boolean | number;
 };
 const emptyRule: Rule = { name: "", rule_type: "keyword_notes", keywords: "", track: "全部", result_limit: 10, min_heat: 80, min_frequency: 5000, schedule_time: "09:00", enabled: true };
+type DataSource = {
+  name: string;
+  notes_api_url: string;
+  keywords_api_url: string;
+  api_token: string;
+  enabled: boolean;
+  last_test_status?: string;
+  last_test_message?: string;
+  last_test_at?: string;
+};
+const emptySource: DataSource = { name: "小红书授权数据源", notes_api_url: "", keywords_api_url: "", api_token: "", enabled: true };
 
 type TrackedKeyword = "FPS" | "射击游戏" | "瓦陪";
 const gamingTitles: Record<TrackedKeyword, string[]> = {
@@ -91,7 +102,7 @@ const gamingNotes = (keyword: TrackedKeyword): Note[] =>
   }));
 
 export default function Home() {
-  const [active, setActive] = useState<"overview" | "products" | "notes" | "keywords" | "rules">("overview");
+  const [active, setActive] = useState<"overview" | "products" | "notes" | "keywords" | "rules" | "source">("overview");
   const [products, setProducts] = useState(initialProducts);
   const [category, setCategory] = useState("全部");
   const [query, setQuery] = useState("");
@@ -108,6 +119,9 @@ export default function Home() {
   const [ruleDraft, setRuleDraft] = useState<Rule>(emptyRule);
   const [editingRule, setEditingRule] = useState<number | null>(null);
   const [savingRule, setSavingRule] = useState(false);
+  const [source, setSource] = useState<DataSource>(emptySource);
+  const [savingSource, setSavingSource] = useState(false);
+  const [testingSource, setTestingSource] = useState(false);
 
   const loadNotes = async () => {
     try {
@@ -163,11 +177,65 @@ export default function Home() {
     }
   };
 
+  const loadSource = async () => {
+    try {
+      const response = await fetch("/api/data-source");
+      const payload = await response.json() as { source?: Record<string, unknown> | null };
+      if (payload.source) {
+        setSource({
+          name: String(payload.source.name || "小红书授权数据源"),
+          notes_api_url: String(payload.source.notes_api_url || ""),
+          keywords_api_url: String(payload.source.keywords_api_url || ""),
+          api_token: String(payload.source.api_token || "••••••••"),
+          enabled: Boolean(payload.source.enabled),
+          last_test_status: String(payload.source.last_test_status || "untested"),
+          last_test_message: String(payload.source.last_test_message || ""),
+          last_test_at: payload.source.last_test_at ? String(payload.source.last_test_at) : undefined,
+        });
+      }
+    } catch {
+      showToast("数据源配置暂时无法加载");
+    }
+  };
+
   useEffect(() => {
     void loadNotes();
     void loadKeywords();
     void loadRules();
+    void loadSource();
   }, []);
+
+  const saveSource = async () => {
+    if (!source.notes_api_url || !source.api_token) {
+      showToast("请填写笔记接口和访问令牌");
+      return;
+    }
+    setSavingSource(true);
+    try {
+      const response = await fetch("/api/data-source", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(source) });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) {
+        showToast(result.error || "数据源保存失败");
+        return;
+      }
+      await loadSource();
+      showToast("数据源配置已保存");
+    } finally {
+      setSavingSource(false);
+    }
+  };
+
+  const testSource = async () => {
+    setTestingSource(true);
+    try {
+      const response = await fetch("/api/data-source/test", { method: "POST" });
+      const result = await response.json() as { message?: string };
+      showToast(result.message || (response.ok ? "连接成功" : "连接失败"));
+      await loadSource();
+    } finally {
+      setTestingSource(false);
+    }
+  };
 
   const saveRule = async () => {
     if (!ruleDraft.name.trim()) {
@@ -296,6 +364,7 @@ export default function Home() {
     { key: "notes" as const, icon: "✦", label: "热门笔记" },
     { key: "keywords" as const, icon: "⌁", label: "热词雷达" },
     { key: "rules" as const, icon: "⚙", label: "采集规则" },
+    { key: "source" as const, icon: "⌘", label: "数据源配置" },
   ];
 
   return (
@@ -322,7 +391,7 @@ export default function Home() {
 
       <section className="content">
         <header className="topbar">
-          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : active === "keywords" ? "热词雷达" : active === "rules" ? "采集规则" : "早上好，今天也要稳稳增长"}</h1></div>
+          <div><p className="eyebrow">MONDAY · JUL 27</p><h1>{active === "products" ? "商品管理" : active === "notes" ? "热门笔记" : active === "keywords" ? "热词雷达" : active === "rules" ? "采集规则" : active === "source" ? "数据源配置" : "早上好，今天也要稳稳增长"}</h1></div>
           <div className="header-actions"><button className="icon-btn">⌕</button><button className="icon-btn">♧<span className="notify" /></button><button className="primary" onClick={runSync}>{syncing ? "同步中…" : "↻ 立即同步"}</button></div>
         </header>
 
@@ -481,6 +550,40 @@ export default function Home() {
                 </article>
               ))}
               {rules.length === 0 && <div className="empty">暂无规则，请先新增一条采集规则</div>}
+            </div>
+          </section>
+        )}
+
+        {active === "source" && (
+          <section className="panel page-panel">
+            <div className="section-head">
+              <div><p className="eyebrow">DATA SOURCE</p><h3>授权数据接口</h3><p>保存后，立即同步和每日定时任务都会实时调用此处配置的接口。</p></div>
+              <span className={`source-status ${source.last_test_status || "untested"}`}><i />{source.last_test_status === "success" ? "连接正常" : source.last_test_status === "failed" ? "连接失败" : "等待测试"}</span>
+            </div>
+            <div className="source-card">
+              <div className="source-heading"><span className="source-logo">API</span><div><strong>{source.name}</strong><small>Bearer Token 授权</small></div><button className={`toggle ${source.enabled ? "on" : ""}`} aria-label="启停数据源" onClick={() => setSource({ ...source, enabled: !source.enabled })}><i /></button></div>
+              <div className="source-form">
+                <label><span>数据源名称</span><input value={source.name} onChange={(e) => setSource({ ...source, name: e.target.value })} /></label>
+                <label className="full"><span>热门笔记接口 *</span><input type="url" value={source.notes_api_url} onChange={(e) => setSource({ ...source, notes_api_url: e.target.value })} placeholder="https://provider.example/api/hot-notes" /><small>支持参数：track、keyword、date、limit</small></label>
+                <label className="full"><span>热词接口</span><input type="url" value={source.keywords_api_url} onChange={(e) => setSource({ ...source, keywords_api_url: e.target.value })} placeholder="https://provider.example/api/hot-keywords" /><small>留空时使用热门笔记接口</small></label>
+                <label className="full"><span>访问令牌 *</span><input type="password" value={source.api_token} onFocus={() => source.api_token === "••••••••" && setSource({ ...source, api_token: "" })} onChange={(e) => setSource({ ...source, api_token: e.target.value })} placeholder="输入接口 Token" autoComplete="new-password" /><small>保存后不会在页面中显示原始令牌</small></label>
+              </div>
+              <div className="source-help">
+                <strong>接口返回格式</strong>
+                <code>{`{ "notes": [{ "id", "title", "author", "track", "url", "likes", "saves", "score" }] }`}</code>
+                <code>{`{ "keywords": [{ "keyword", "track", "frequency", "heat", "growth", "relatedNotes" }] }`}</code>
+              </div>
+              {source.last_test_message && <div className={`test-result ${source.last_test_status}`}><span>{source.last_test_status === "success" ? "✓" : "!"}</span><div><strong>{source.last_test_message}</strong><small>{source.last_test_at ? new Date(source.last_test_at).toLocaleString("zh-CN") : ""}</small></div></div>}
+              <div className="editor-actions">
+                <button className="outline" disabled={testingSource || savingSource} onClick={testSource}>{testingSource ? "测试中…" : "测试连接"}</button>
+                <button className="primary" disabled={savingSource || testingSource} onClick={saveSource}>{savingSource ? "保存中…" : "保存数据源"}</button>
+              </div>
+            </div>
+            <div className="sync-flow">
+              <div><span>1</span><strong>读取启用规则</strong><small>关键词、赛道与数量</small></div><b>→</b>
+              <div><span>2</span><strong>实时请求接口</strong><small>携带日期与 Token</small></div><b>→</b>
+              <div><span>3</span><strong>热度排序</strong><small>筛选每组 Top N</small></div><b>→</b>
+              <div><span>4</span><strong>保存并展示</strong><small>写入历史榜单</small></div>
             </div>
           </section>
         )}

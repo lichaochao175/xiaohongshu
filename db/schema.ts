@@ -88,3 +88,17 @@ export const collectionRules = sqliteTable("collection_rules", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const dataSources = sqliteTable("data_sources", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  notesApiUrl: text("notes_api_url").notNull(),
+  keywordsApiUrl: text("keywords_api_url").notNull(),
+  apiToken: text("api_token").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  lastTestStatus: text("last_test_status").notNull().default("untested"),
+  lastTestMessage: text("last_test_message"),
+  lastTestAt: text("last_test_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
