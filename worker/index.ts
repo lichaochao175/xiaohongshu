@@ -32,6 +32,7 @@ type ProviderNote = {
   score: number;
 };
 
+// Each track keeps an independent previous-day Top 10 snapshot.
 const tracks = ["穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行", "母婴"];
 
 async function ensureSchema(db: D1Database) {
