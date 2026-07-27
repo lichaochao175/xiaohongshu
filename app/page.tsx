@@ -40,9 +40,11 @@ const notes: Note[] = noteSeeds.map((note) => ({
   url: `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(note.title)}`,
 }));
 
-const categories = ["全部", "穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行"];
+const categories = ["全部", "游戏", "穿搭", "箱包", "护肤", "配饰", "美妆", "家居", "美食", "生活方式", "旅行"];
 
 const hotWords = [
+  { word: "FPS", track: "游戏", frequency: 32680, heat: 99.1, growth: 48.7, level: "高频", related: 1862 },
+  { word: "射击游戏", track: "游戏", frequency: 30140, heat: 98.4, growth: 45.3, level: "高频", related: 1648 },
   { word: "夏日显白", track: "穿搭", frequency: 28640, heat: 98.7, growth: 42.6, level: "高频", related: 1280 },
   { word: "黄黑皮友好", track: "美妆", frequency: 24190, heat: 96.2, growth: 38.4, level: "高频", related: 986 },
   { word: "通勤松弛感", track: "穿搭", frequency: 19860, heat: 94.8, growth: 56.9, level: "高频", related: 764 },
@@ -53,6 +55,24 @@ const hotWords = [
   { word: "周末微度假", track: "旅行", frequency: 10620, heat: 85.3, growth: 51.6, level: "中频", related: 365 },
 ];
 type HotWord = (typeof hotWords)[number];
+
+const gamingTitles: Record<"FPS" | "射击游戏", string[]> = {
+  FPS: ["FPS 新手三天快速上手设置","压枪稳到离谱的灵敏度分享","高帧率真的会影响枪法吗","适合女生入坑的 FPS 游戏清单","从零开始练枪的每日训练表","职业选手都在用的准星设置","低配置电脑的帧数优化技巧","FPS 耳机脚步声实测对比","键鼠玩家必须改掉的五个习惯","本周最值得玩的 FPS 新作"],
+  射击游戏: ["近期最上头的射击游戏盘点","多人射击游戏开黑快乐加倍","零氪也能玩爽的射击游戏推荐","射击游戏画质与流畅度怎么选","手柄玩射击游戏的辅助瞄准技巧","女生友好的射击游戏入坑指南","战术射击和竞技射击怎么选","手机射击游戏操作布局分享","被低估的国产射击游戏","2026 射击游戏期待榜"],
+};
+
+const gamingNotes = (keyword: "FPS" | "射击游戏"): Note[] =>
+  gamingTitles[keyword].map((title, index) => ({
+    rank: index + 1,
+    title,
+    author: ["枪线研究所", "阿K练枪日记", "帧数玩家", "柚子开黑", "准星实验室"][index % 5],
+    category: "游戏",
+    likes: `${(8.9 - index * .55).toFixed(1)}万`,
+    saves: `${(3.7 - index * .25).toFixed(1)}万`,
+    score: Number((99.2 - index * 1.55).toFixed(1)),
+    tag: index < 2 ? "爆发" : index < 6 ? "上升" : "稳定",
+    url: `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(`${keyword} ${title}`)}`,
+  }));
 
 export default function Home() {
   const [active, setActive] = useState<"overview" | "products" | "notes" | "keywords">("overview");
@@ -66,6 +86,8 @@ export default function Home() {
   const [wordTrack, setWordTrack] = useState("全部");
   const [wordQuery, setWordQuery] = useState("");
   const [hotWordRows, setHotWordRows] = useState<HotWord[]>(hotWords);
+  const [selectedKeyword, setSelectedKeyword] = useState<"FPS" | "射击游戏">("FPS");
+  const [keywordNoteRows, setKeywordNoteRows] = useState<Note[]>(gamingNotes("FPS"));
 
   const loadNotes = async () => {
     try {
@@ -115,6 +137,33 @@ export default function Home() {
     void loadNotes();
     void loadKeywords();
   }, []);
+
+  useEffect(() => {
+    const loadKeywordNotes = async () => {
+      try {
+        const response = await fetch(`/api/keyword-notes?keyword=${encodeURIComponent(selectedKeyword)}`);
+        const payload = await response.json() as { notes?: Array<Record<string, unknown>> };
+        if (payload.notes?.length) {
+          setKeywordNoteRows(payload.notes.map((note) => ({
+            rank: Number(note.rank),
+            title: String(note.title),
+            author: String(note.author),
+            category: "游戏",
+            likes: Number(note.likes).toLocaleString("zh-CN"),
+            saves: Number(note.saves).toLocaleString("zh-CN"),
+            score: Number(note.score),
+            tag: "已归档",
+            url: String(note.note_url),
+          })));
+          return;
+        }
+      } catch {
+        // Keep the demonstration list until the authorized source returns records.
+      }
+      setKeywordNoteRows(gamingNotes(selectedKeyword));
+    };
+    void loadKeywordNotes();
+  }, [selectedKeyword]);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -289,7 +338,7 @@ export default function Home() {
                 <h4>昨日热词云</h4>
                 <div className="cloud-body">
                   {filteredWords.map((item, index) => (
-                    <a key={item.word} className={`cloud-word cw${index % 5}`} href={`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(item.word)}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: `${14 + (item.heat - 80) * .65}px` }}>{item.word}</a>
+                    <button key={item.word} className={`cloud-word cw${index % 5}`} onClick={() => item.word === "FPS" || item.word === "射击游戏" ? setSelectedKeyword(item.word) : window.open(`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(item.word)}`, "_blank")} style={{ fontSize: `${14 + (item.heat - 80) * .65}px` }}>{item.word}</button>
                   ))}
                 </div>
                 <small>词越大，综合热度越高 · 点击可查看站内搜索结果</small>
@@ -299,7 +348,7 @@ export default function Home() {
                   <thead><tr><th>关键词</th><th>赛道</th><th>出现频次</th><th>热度</th><th>增速</th><th>相关笔记</th></tr></thead>
                   <tbody>{filteredWords.map((item) => (
                     <tr key={item.word}>
-                      <td><a href={`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(item.word)}`} target="_blank" rel="noopener noreferrer"><strong>{item.word}</strong><span className={`freq-level ${item.level}`}>{item.level}</span></a></td>
+                      <td>{item.word === "FPS" || item.word === "射击游戏" ? <button className="word-select" onClick={() => setSelectedKeyword(item.word)}><strong>{item.word}</strong><span className={`freq-level ${item.level}`}>{item.level}</span></button> : <a href={`https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(item.word)}`} target="_blank" rel="noopener noreferrer"><strong>{item.word}</strong><span className={`freq-level ${item.level}`}>{item.level}</span></a>}</td>
                       <td><span className="category-tag">{item.track}</span></td>
                       <td>{item.frequency.toLocaleString()}</td>
                       <td><div className="score"><b>{item.heat}</b><span><i style={{ width: `${item.heat}%` }} /></span></div></td>
@@ -309,6 +358,16 @@ export default function Home() {
                   ))}</tbody>
                 </table>
               </div>
+            </div>
+            <div className="keyword-notes">
+              <div className="section-head">
+                <div><p className="eyebrow">KEYWORD TOP 10</p><h3>关键词热门笔记</h3><p>统计前一天包含指定关键词、综合热度最高的 10 条笔记。</p></div>
+                <div className="keyword-switch">
+                  <button className={selectedKeyword === "FPS" ? "selected" : ""} onClick={() => setSelectedKeyword("FPS")}>FPS</button>
+                  <button className={selectedKeyword === "射击游戏" ? "selected" : ""} onClick={() => setSelectedKeyword("射击游戏")}>射击游戏</button>
+                </div>
+              </div>
+              <NoteTable rows={keywordNoteRows} />
             </div>
           </section>
         )}

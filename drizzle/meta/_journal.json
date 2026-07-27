@@ -15,6 +15,13 @@
       "when": 1785119157001,
       "tag": "0001_tan_molecule_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1785119961684,
+      "tag": "0002_same_terror",
+      "breakpoints": true
     }
   ]
 }

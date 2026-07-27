@@ -86,7 +86,52 @@ async function ensureSchema(db: D1Database) {
     )`),
     db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS hot_keywords_day_word ON hot_keywords(stat_date, keyword, track)"),
     db.prepare("CREATE INDEX IF NOT EXISTS hot_keywords_day_heat ON hot_keywords(stat_date, heat)"),
+    db.prepare(`CREATE TABLE IF NOT EXISTS keyword_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      keyword TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      author TEXT NOT NULL,
+      note_url TEXT NOT NULL,
+      likes INTEGER NOT NULL DEFAULT 0,
+      saves INTEGER NOT NULL DEFAULT 0,
+      score REAL NOT NULL DEFAULT 0,
+      rank INTEGER NOT NULL,
+      stat_date TEXT NOT NULL,
+      collected_at TEXT NOT NULL
+    )`),
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS keyword_notes_day_rank ON keyword_notes(stat_date, keyword, rank)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS keyword_notes_day_keyword ON keyword_notes(stat_date, keyword)"),
   ]);
+}
+
+async function syncTrackedKeywordNotes(env: Env, statDate: string) {
+  if (!env.NOTES_API_URL || !env.NOTES_API_TOKEN) return 0;
+  let total = 0;
+  for (const keyword of ["FPS", "射击游戏"]) {
+    const endpoint = new URL(env.NOTES_API_URL);
+    endpoint.searchParams.set("keyword", keyword);
+    endpoint.searchParams.set("date", statDate);
+    endpoint.searchParams.set("limit", "10");
+    const response = await fetch(endpoint, {
+      headers: { Authorization: `Bearer ${env.NOTES_API_TOKEN}` },
+    });
+    if (!response.ok) throw new Error(`关键词笔记接口返回 ${response.status}`);
+    const payload = await response.json() as { notes?: ProviderNote[] } | ProviderNote[];
+    const topTen = (Array.isArray(payload) ? payload : payload.notes ?? [])
+      .sort((a, b) => b.score - a.score).slice(0, 10);
+    await env.DB.prepare("DELETE FROM keyword_notes WHERE stat_date=? AND keyword=?").bind(statDate, keyword).run();
+    if (topTen.length) {
+      await env.DB.batch(topTen.map((note, index) =>
+        env.DB.prepare(`INSERT INTO keyword_notes
+          (keyword,source_id,title,author,note_url,likes,saves,score,rank,stat_date,collected_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(keyword, note.id, note.title, note.author, note.url, note.likes, note.saves, note.score, index + 1, statDate, new Date().toISOString()),
+      ));
+    }
+    total += topTen.length;
+  }
+  return total;
 }
 
 async function syncKeywords(env: Env, statDate: string) {
@@ -164,10 +209,11 @@ async function syncPreviousDay(env: Env) {
       total += topTen.length;
     }
     const keywordCount = await syncKeywords(env, statDate);
+    const keywordNoteCount = await syncTrackedKeywordNotes(env, statDate);
     await env.DB.prepare(
       "UPDATE sync_runs SET status='success', note_count=?, finished_at=? WHERE id=?",
     ).bind(total, new Date().toISOString(), run?.id).run();
-    return { ok: true, status: "success", statDate, count: total, keywordCount };
+    return { ok: true, status: "success", statDate, count: total, keywordCount, keywordNoteCount };
   } catch (error) {
     const message = error instanceof Error ? error.message : "同步失败";
     await env.DB.prepare(
@@ -199,6 +245,15 @@ async function apiResponse(request: Request, env: Env) {
       : env.DB.prepare("SELECT * FROM hot_keywords WHERE stat_date=? ORDER BY heat DESC").bind(date);
     const result = await query.all();
     return Response.json({ date, keywords: result.results });
+  }
+
+  if (url.pathname === "/api/keyword-notes" && request.method === "GET") {
+    const keyword = url.searchParams.get("keyword") || "FPS";
+    const date = url.searchParams.get("date") || yesterdayInShanghai();
+    const result = await env.DB.prepare(
+      "SELECT * FROM keyword_notes WHERE stat_date=? AND keyword=? ORDER BY rank LIMIT 10",
+    ).bind(date, keyword).all();
+    return Response.json({ date, keyword, notes: result.results });
   }
 
   if (url.pathname === "/api/sync" && request.method === "POST") {

@@ -51,3 +51,25 @@ export const hotKeywords = sqliteTable(
     index("hot_keywords_day_heat").on(table.statDate, table.heat),
   ],
 );
+
+export const keywordNotes = sqliteTable(
+  "keyword_notes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    keyword: text("keyword").notNull(),
+    sourceId: text("source_id").notNull(),
+    title: text("title").notNull(),
+    author: text("author").notNull(),
+    noteUrl: text("note_url").notNull(),
+    likes: integer("likes").notNull().default(0),
+    saves: integer("saves").notNull().default(0),
+    score: real("score").notNull().default(0),
+    rank: integer("rank").notNull(),
+    statDate: text("stat_date").notNull(),
+    collectedAt: text("collected_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("keyword_notes_day_rank").on(table.statDate, table.keyword, table.rank),
+    index("keyword_notes_day_keyword").on(table.statDate, table.keyword),
+  ],
+);
