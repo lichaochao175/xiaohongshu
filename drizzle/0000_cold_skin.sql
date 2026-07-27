@@ -1,4 +1,4 @@
-CREATE TABLE `hot_notes` (
+CREATE TABLE IF NOT EXISTS `hot_notes` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`source_id` text NOT NULL,
 	`title` text NOT NULL,
@@ -13,9 +13,9 @@ CREATE TABLE `hot_notes` (
 	`collected_at` text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `hot_notes_day_track_rank` ON `hot_notes` (`stat_date`,`track`,`rank`);--> statement-breakpoint
-CREATE INDEX `hot_notes_day_track` ON `hot_notes` (`stat_date`,`track`);--> statement-breakpoint
-CREATE TABLE `sync_runs` (
+CREATE UNIQUE INDEX IF NOT EXISTS `hot_notes_day_track_rank` ON `hot_notes` (`stat_date`,`track`,`rank`);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS `hot_notes_day_track` ON `hot_notes` (`stat_date`,`track`);--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS `sync_runs` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`stat_date` text NOT NULL,
 	`status` text NOT NULL,
